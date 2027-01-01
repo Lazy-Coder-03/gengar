@@ -7,8 +7,10 @@ import { useDroppedFiles } from './dropped-files.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import type { StatusLineWords } from './one-memory.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
+import type { Push } from './push-device-state.ts';
 import { ReminderForm } from './reminder-form.tsx';
 import { ReminderList, rowOf } from './reminder-list.tsx';
+import { ReminderNotifications } from './reminder-notifications.tsx';
 import { linesUnderWords } from './reminder-row.tsx';
 import {
   keptOf,
@@ -34,6 +36,7 @@ type RemindersPageProps = RemindersRead &
   StatusLineWords & {
     place: RemindersPlace; // a new object at each step of the browser's history
     api: RemindersApi;
+    push?: Push; // without it the page has nothing about notifications
     isReloading: boolean; // for a new login
     onRetry(): void;
     /** While a form is open, also unseen, a new login would drop what was typed. */
@@ -44,7 +47,7 @@ type RemindersPageProps = RemindersRead &
 /** What stands under the bar at an address of the reminders. */
 export function RemindersPage(props: RemindersPageProps) {
   const { place, list, listedAt, failedAt, problem, isReloading, onRetry, noteForm } = props;
-  const { formStep } = props;
+  const { formStep, push } = props;
   // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
   const regionRef = useRef<HTMLDivElement>(null);
@@ -95,9 +98,14 @@ export function RemindersPage(props: RemindersPageProps) {
 
   // Kept, since the page is drawn again for every piece of a reply that runs behind it.
   const drawnRows = useMemo(() => JSON.stringify(list?.reminders), [list]);
+  // Of a device that is on, the count can be from before that.
+  const hasNoDevice = push?.settings?.devicesOn === 0 && push.device !== 'on';
   const failedPresses = keptOf(presses, (one) => !isSaving(one));
   const refusePressTooSoon = useRestAfterChange(
-    JSON.stringify([drawnRows, shownProblem, isGone, open.id, failedPresses, isFormOpen]),
+    JSON.stringify([
+      [drawnRows, shownProblem, isGone, open.id, failedPresses, isFormOpen],
+      [hasNoDevice, push?.device, push?.settings?.devicesOn],
+    ]),
   );
 
   function toggle(id: string) {
@@ -264,6 +272,13 @@ export function RemindersPage(props: RemindersPageProps) {
             )}
             {list && list.reminders.length > 0 && (
               <>
+                {hasNoDevice && (
+                  // No alert, since it stands here as the page opens.
+                  <p className="chat-list-failure-line reminders-page-no-device">
+                    <AlertMark />
+                    <span>No device gets notifications. Reminders show only here.</span>
+                  </p>
+                )}
                 <p className="all-memories-muted">Times are Kolkata time.</p>
                 <ReminderList
                   reminders={list.reminders}
@@ -279,6 +294,14 @@ export function RemindersPage(props: RemindersPageProps) {
                   onEdit={openForm}
                 />
               </>
+            )}
+            {push && (list || shownProblem) && (
+              <ReminderNotifications
+                push={push}
+                refusePressTooSoon={refusePressTooSoon}
+                say={props.say}
+                takeBack={props.takeBack}
+              />
             )}
           </div>
         )}

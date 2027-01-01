@@ -21,6 +21,7 @@ export function createPushApiFake(devicesOn = 1) {
     turnOnDevice: vi.fn<PushApi['turnOnDevice']>(async () => saved),
     turnOffDevice: vi.fn<PushApi['turnOffDevice']>(async () => saved),
     turnOffOthers: vi.fn<PushApi['turnOffOthers']>(async () => saved),
+    turnOffAll: vi.fn<PushApi['turnOffAll']>(async () => saved),
     setHideWords: vi.fn<PushApi['setHideWords']>(async () => saved),
   };
 }

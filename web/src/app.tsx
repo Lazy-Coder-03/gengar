@@ -327,7 +327,7 @@ export function App(props: AppProps) {
   const credit = useCredit({ api, onLoginEnded: login.handleEnded });
   const lateBackup = useLateBackup(api);
   const reminders = useReminders(remindersApi, remindersPlace, login.handleEnded);
-  usePush(pushApi);
+  const push = usePush(pushApi, remindersPlace, login.handleEnded);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
@@ -1344,6 +1344,7 @@ export function App(props: AppProps) {
             <RemindersPage
               place={remindersPlace}
               api={remindersApi}
+              push={push}
               list={reminders.list}
               listedAt={reminders.listedAt}
               failedAt={reminders.failedAt}

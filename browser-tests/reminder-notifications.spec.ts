@@ -1,0 +1,329 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import { placeOf, test } from './page-test.ts';
+
+const PUBLIC_KEY =
+  'BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P_8';
+const ON = 'This device gets notifications.';
+const OFF = 'This device gets no notifications.';
+const NO_DEVICE = 'No device gets notifications. Reminders show only here.';
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15';
+
+// The page draws these words as they are, so no day here can pass.
+const COMING = {
+  id: '1',
+  words: 'Water the plants',
+  day: '2027-01-04',
+  time: '09:00',
+  repeat: 'none',
+  weekDays: null,
+  repeatWords: null,
+  nextWords: 'Mon 4 Jan 2027, 09:00',
+  state: 'coming',
+  dueAt: null,
+  dueWords: null,
+  isLate: false,
+  sendResult: null,
+  snoozedUntilWords: null,
+  snoozeLengths: [],
+  goneOnWords: null,
+};
+
+type Browser = {
+  permission: NotificationPermission;
+  isSubscribed?: boolean;
+  isSupported?: boolean;
+  userAgent?: string;
+};
+
+/** Stands in for what the browser asks the owner and its push service, which no test reaches. */
+async function standInForPush(page: Page, browser: Browser) {
+  await page.addInitScript(
+    ({ permission, isSubscribed = false, isSupported = true, userAgent, publicKey }) => {
+      if (userAgent) Object.defineProperty(navigator, 'userAgent', { value: userAgent });
+      if (!isSupported) {
+        Reflect.deleteProperty(window, 'PushManager');
+        return;
+      }
+      let count = 0;
+      let current: object | null = null;
+      function subscribe(key: string) {
+        count += 1;
+        const endpoint = `https://push.example/${count}`;
+        const text = atob(key.replaceAll('-', '+').replaceAll('_', '/'));
+        current = {
+          endpoint,
+          options: {
+            applicationServerKey: Uint8Array.from(text, (one) => one.charCodeAt(0)).buffer,
+          },
+          toJSON: () => ({ endpoint, keys: { p256dh: 'made', auth: 'up' } }),
+          unsubscribe: async () => {
+            current = null;
+            return true;
+          },
+        };
+        return current;
+      }
+      if (isSubscribed) subscribe(publicKey);
+      PushManager.prototype.getSubscription = async () => current as PushSubscription | null;
+      PushManager.prototype.subscribe = async (options) =>
+        subscribe(String(options?.applicationServerKey)) as PushSubscription;
+      let allowed = permission;
+      Object.defineProperty(Notification, 'permission', { get: () => allowed });
+      Notification.requestPermission = async () => {
+        allowed = 'granted';
+        return allowed;
+      };
+    },
+    { ...browser, publicKey: PUBLIC_KEY },
+  );
+}
+
+/** Answers for the server, which has this many devices on and keeps what it is told. */
+async function answerServer(page: Page, devicesOn: number) {
+  const settings = { publicKey: PUBLIC_KEY, hideWords: false, devicesOn };
+  const sent: string[] = [];
+  await page.route('**/api/reminders', (route) =>
+    route.fulfill({ json: { nowWords: 'Thu 31 Dec 2026, 18:04', reminders: [COMING] } }),
+  );
+  await page.route(/\/api\/push(\/|$)/, (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/push') return route.fulfill({ json: settings });
+    sent.push(`${request.method()} ${path}`);
+    if (path.endsWith('/others-off')) settings.devicesOn = request.postDataJSON().endpoint ? 1 : 0;
+    if (path.endsWith('/hide-words')) settings.hideWords = request.postDataJSON().hideWords;
+    if (path.endsWith('/device')) {
+      if (request.method() === 'DELETE') settings.devicesOn -= 1;
+      else settings.devicesOn = Math.max(settings.devicesOn, 1);
+    }
+    return route.fulfill({ status: 204 });
+  });
+  return { settings, sent };
+}
+
+/** What scrolls under the bar. */
+function region(page: Page) {
+  return page.locator('main').getByRole('group', { name: 'Reminders' });
+}
+
+function heightOf(control: Locator) {
+  return control.evaluate((element) => element.getBoundingClientRect().height);
+}
+
+/** The pause after the page came or changed. */
+async function waitForPause(page: Page) {
+  await page.waitForTimeout(500);
+}
+
+/** From the chat, as the owner comes. */
+async function openByLink(page: Page) {
+  await page.goto('/');
+  const opener = page.getByRole('button', { name: 'Open the chat list' });
+  if (await opener.isVisible()) await opener.click();
+  const list = page.getByRole('navigation', { name: 'Chats' }).filter({ visible: true });
+  await list.getByRole('link', { name: 'Reminders' }).click();
+  await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
+  await waitForPause(page);
+}
+
+const ONE_OTHER = ['Notifications are on for 1 other device.', 'Turn off on the others'];
+
+const STATES: { name: string; browser: Browser; devicesOn: number; words: string[] }[] = [
+  {
+    name: 'on, with another device',
+    browser: { permission: 'granted', isSubscribed: true },
+    devicesOn: 2,
+    words: [ON, 'Turn off', 'Notifications are on for 2 devices.', 'Turn off on the others'],
+  },
+  {
+    name: 'off',
+    browser: { permission: 'default' },
+    devicesOn: 0,
+    words: [NO_DEVICE, OFF, 'Turn on notifications'],
+  },
+  {
+    name: 'off, with three others',
+    browser: { permission: 'default' },
+    devicesOn: 3,
+    words: [
+      OFF,
+      'Turn on notifications',
+      'Notifications are on for 3 other devices.',
+      'Turn off on the others',
+    ],
+  },
+  {
+    name: 'blocked',
+    browser: { permission: 'denied' },
+    devicesOn: 1,
+    words: [
+      "Notifications from Gengar are blocked here: allow them in the browser's settings for this site, or in the phone's settings for the app, then come back.",
+      ...ONE_OTHER,
+    ],
+  },
+  {
+    name: 'not supported',
+    browser: { permission: 'default', isSupported: false },
+    devicesOn: 1,
+    words: ['This browser cannot get notifications.', ...ONE_OTHER],
+  },
+  {
+    name: 'an iPhone outside the home screen',
+    browser: { permission: 'default', userAgent: IPHONE },
+    devicesOn: 1,
+    words: [
+      'On an iPhone or iPad, notifications work only when Gengar is opened from the home screen.',
+      ...ONE_OTHER,
+    ],
+  },
+];
+
+for (const { name, browser, devicesOn, words } of STATES) {
+  test(`the part is whole at 390 px, and at 320 px with text at 200 %: ${name}`, async ({
+    page,
+  }) => {
+    await standInForPush(page, browser);
+    await answerServer(page, devicesOn);
+    for (const { width, height, textSize } of [
+      { width: 390, height: 844, textSize: '100%' },
+      { width: 320, height: 640, textSize: '200%' },
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/reminders');
+      // As the text size of the browser's settings does it: every size of the page is in rem.
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = size;
+      }, textSize);
+      const choice = page.getByText('Hide the words of a reminder', { exact: true });
+      for (const shown of [
+        ...words.map((one) => region(page).getByText(one, { exact: true })),
+        choice,
+        region(page).getByText(/^A locked phone can show the words\./),
+      ]) {
+        await shown.scrollIntoViewIfNeeded();
+        await expect(shown).toBeInViewport({ ratio: 1 });
+        const place = await placeOf(shown);
+        expect(place.left).toBeGreaterThanOrEqual(16);
+        expect(place.right).toBeLessThanOrEqual(width - 16);
+        expect(await shown.evaluate((one) => one.scrollWidth - one.clientWidth)).toBeLessThan(1);
+      }
+      for (const control of [choice, ...(await region(page).getByRole('button').all())]) {
+        expect(await heightOf(control)).toBeGreaterThanOrEqual(44);
+      }
+      const filled = region(page).getByRole('button', { name: 'Turn on notifications' });
+      if (await filled.isVisible()) {
+        expect(await heightOf(filled)).toBeGreaterThanOrEqual(48);
+      }
+      expect(await region(page).evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
+    }
+  });
+}
+
+test('turned on and off by its button, which keeps the focus and its place', async ({ page }) => {
+  await standInForPush(page, { permission: 'default' });
+  const { sent } = await answerServer(page, 0);
+  await openByLink(page);
+  expect(sent).toEqual([]);
+  await expect(region(page).getByText(NO_DEVICE)).toBeVisible();
+  await expect(region(page).getByRole('alert')).toHaveCount(0);
+
+  await region(page).getByRole('button', { name: 'Turn on notifications' }).click();
+  const turnOff = region(page).getByRole('button', { name: 'Turn off', exact: true });
+  await expect(turnOff).toBeFocused();
+  await expect(region(page).getByText(ON)).toBeVisible();
+  await expect(region(page).getByText(NO_DEVICE)).toHaveCount(0);
+  expect(new Set(sent)).toEqual(new Set(['PUT /api/push/device']));
+
+  await waitForPause(page);
+  await page.keyboard.press('Enter');
+  await expect(region(page).getByText(OFF)).toBeVisible();
+  await expect(region(page).getByText(NO_DEVICE)).toBeVisible();
+  await expect(region(page).getByRole('button', { name: 'Turn on notifications' })).toBeFocused();
+  expect(sent.at(-1)).toBe('DELETE /api/push/device');
+});
+
+test('the others go off, and the button that is left has the focus', async ({ page }) => {
+  await standInForPush(page, { permission: 'granted', isSubscribed: true });
+  await answerServer(page, 3);
+  await openByLink(page);
+  await region(page).getByRole('button', { name: 'Turn off on the others' }).click();
+  await expect(region(page).getByText(/^Notifications are on for/)).toHaveCount(0);
+  await expect(region(page).getByRole('button', { name: 'Turn off', exact: true })).toBeFocused();
+});
+
+test('a lost phone goes off from a browser that is blocked', async ({ page }) => {
+  await standInForPush(page, { permission: 'denied' });
+  const { sent } = await answerServer(page, 1);
+  await openByLink(page);
+  await expect(region(page).getByText(NO_DEVICE)).toHaveCount(0);
+  await region(page).getByRole('button', { name: 'Turn off on the others' }).click();
+  await expect(region(page).getByText(NO_DEVICE)).toBeVisible();
+  await expect(region(page).getByText(/^Notifications are on for/)).toHaveCount(0);
+  // No button is left in this part.
+  await expect(region(page)).toBeFocused();
+  expect(sent).toEqual(['POST /api/push/others-off']);
+});
+
+test('a button keeps its height while it saves, and the focus after it is in sight', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await standInForPush(page, { permission: 'granted', isSubscribed: true });
+  await answerServer(page, 2);
+  let answer = () => {};
+  const isAsked = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route('**/api/push/others-off', async (route) => {
+    await isAsked;
+    return route.fallback();
+  });
+  await openByLink(page);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  const others = region(page).getByRole('button', { name: 'Turn off on the others' });
+  await others.scrollIntoViewIfNeeded();
+  const before = await heightOf(others);
+  // From the keyboard, so that the focus shows its ring.
+  await region(page).getByRole('checkbox').focus();
+  await page.keyboard.press('Tab');
+  await expect(others).toBeFocused();
+  await page.keyboard.press('Enter');
+  const saving = region(page).getByRole('button', { name: 'Saving' });
+  await expect(saving).toBeVisible();
+  expect(await heightOf(saving)).toBe(before);
+
+  answer();
+  const turnOff = region(page).getByRole('button', { name: 'Turn off', exact: true });
+  await expect(turnOff).toBeFocused();
+  await expect(turnOff).toBeInViewport({ ratio: 1 });
+  const edges = await turnOff.evaluate((element) => {
+    const view = element.closest('.memories-page')?.getBoundingClientRect();
+    const { top, bottom } = element.getBoundingClientRect();
+    return view && { over: top - view.top, under: view.bottom - bottom };
+  });
+  expect(edges?.over).toBeGreaterThanOrEqual(4);
+  expect(edges?.under).toBeGreaterThanOrEqual(4);
+});
+
+test('the words are hidden with the press, and a press that failed is in sight', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await standInForPush(page, { permission: 'granted', isSubscribed: true });
+  const { settings } = await answerServer(page, 1);
+  await openByLink(page);
+  const choice = region(page).getByRole('checkbox', { name: 'Hide the words of a reminder' });
+  await choice.click();
+  await expect.poll(() => settings.hideWords).toBe(true);
+  await expect(choice).toBeChecked();
+
+  await page.route('**/api/push/hide-words', (route) => route.abort());
+  await waitForPause(page);
+  await choice.click();
+  const alert = region(page).getByRole('alert');
+  await expect(alert).toHaveText('Not saved. Try again.');
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(choice).toBeChecked();
+});

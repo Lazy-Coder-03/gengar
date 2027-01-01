@@ -42,6 +42,7 @@ test.each([
     { endpoint: device.endpoint },
     () => api.turnOffOthers(device.endpoint),
   ],
+  ['POST', '/api/push/others-off', {}, () => api.turnOffAll()],
   ['PUT', '/api/push/hide-words', { hideWords: true }, () => api.setHideWords(true)],
 ])('%s %s takes the press', async (method, address, body, send) => {
   fetchAnswer.mockResolvedValue(new Response(null, { status: 204 }));
