@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 
 const LAST_CHAT = 'gengar.lastChat';
-/** Marks the step of the history at which the form of a reminder is open over the list. */
+/** Marks the step of the history at which a form of a reminder or of a loop is open. */
 const FORM_STEP = { isReminderForm: true };
 
 /** All memories, in the view the page takes or the one the owner chose, or one memory. */
@@ -13,15 +13,22 @@ export type RemindersPlace = {
   isFromTap?: boolean; // on a notification. It can come while a form is open, which then stays
 };
 
-/** Opening the form of a reminder is a step at the same address, which Back undoes. */
+/** The list of the loops, one loop, or one run of a loop. */
+export type LoopsPlace = {
+  loopId?: string;
+  runId?: string; // only with `loopId`
+  isFromTap?: boolean; // on a notification, as with the reminders
+};
+
+/** Opening a form of a reminder or of a loop is a step at the same address, which Back undoes. */
 export type FormStep = {
   add(onBack: () => void): void;
   /** For a form that closes in another way than by Back. */
   leave(): void;
 };
 
-/** What the page shows in the place of the chat. One of the two at most. */
-type PlaceOverChat = { memories?: MemoriesPlace; reminders?: RemindersPlace };
+/** What the page shows in the place of the chat. One of the three at most. */
+type PlaceOverChat = { memories?: MemoriesPlace; reminders?: RemindersPlace; loops?: LoopsPlace };
 
 /** Ids go into request paths, so one kept on the device or read from the address is checked first. */
 export function isChatId(value: unknown): value is string {
@@ -35,8 +42,8 @@ function plainChatId(value: unknown): string | undefined {
 
 /**
  * The chat the page's address names. Without one the page shows the new chat. At an address of the
- * memories or the reminders `memories` or `reminders` says which, and `chatId` is the chat that stays
- * open behind them.
+ * memories, the reminders or the loops `memories`, `reminders` or `loops` says which, and `chatId` is
+ * the chat that stays open behind them.
  * `onBackOrForward` is called while the chat that is left still stands.
  */
 export function useChatAddress(onBackOrForward?: () => void) {
@@ -72,9 +79,10 @@ export function useChatAddress(onBackOrForward?: () => void) {
     isLeavingForm.current = false;
     // No form is open at a step that was reached by Back or Forward.
     leaveFormStep();
-    const before = overChat.reminders;
-    const now = remindersFromAddress();
-    if (!isOfForm || !before || !now || before.reminderId !== now.reminderId) return false;
+    const before = addressOfForms(overChat);
+    if (!isOfForm || before === undefined || before !== addressOfForms(overChatFromAddress())) {
+      return false;
+    }
     close?.();
     return true;
   });
@@ -176,9 +184,12 @@ export function useChatAddress(onBackOrForward?: () => void) {
       tappedWhileLeaving.current = address;
       return;
     }
-    const place = remindersAt(address) ?? {};
-    const path = place.reminderId === undefined ? '/reminders' : `/reminders/${place.reminderId}`;
-    if (isAtFormStep() && place.reminderId === remindersFromAddress()?.reminderId) {
+    const loops = loopsAt(address);
+    const place: PlaceOverChat = loops
+      ? { loops: { ...loops, isFromTap: true } }
+      : { reminders: { ...remindersAt(address), isFromTap: true } };
+    const path = loops ? loopsAddress(loops) : remindersAddress(place.reminders ?? {});
+    if (isAtFormStep() && path === addressOfForms(overChatFromAddress())) {
       // The list under the form has this address already, and a second one would hold Back up.
       leaveFormStep();
     } else if (isAtFormStep()) {
@@ -188,7 +199,15 @@ export function useChatAddress(onBackOrForward?: () => void) {
     } else if (location.pathname !== path) {
       history.pushState(null, '', path);
     }
-    setOverChat({ reminders: { ...place, isFromTap: true } });
+    setOverChat(place);
+  }
+
+  /** A step to a place of the loops, unless the address is that place already. */
+  function openLoopsAt(place: LoopsPlace) {
+    const address = loopsAddress(place);
+    if (location.pathname === address) return;
+    history.pushState(null, '', address);
+    setOverChat({ loops: place });
   }
 
   /** Adds no step to the history. */
@@ -201,6 +220,7 @@ export function useChatAddress(onBackOrForward?: () => void) {
     chatId,
     memories: overChat.memories,
     reminders: overChat.reminders,
+    loops: overChat.loops,
     isLoadedAtBareAddress,
     formStep: { add: addFormStep, leave: leaveFormStep } satisfies FormStep,
     openChat,
@@ -211,6 +231,9 @@ export function useChatAddress(onBackOrForward?: () => void) {
     openMemory,
     replaceMemories,
     openReminders,
+    openLoops: () => openLoopsAt({}),
+    openLoop: (loopId: string) => openLoopsAt({ loopId }),
+    openRun: (loopId: string, runId: string) => openLoopsAt({ loopId, runId }),
     openTapped,
     forgetLastChat,
   };
@@ -218,7 +241,7 @@ export function useChatAddress(onBackOrForward?: () => void) {
 
 /**
  * The bare address leads to the chat last open. A second call finds that chat's address there. An
- * address of the memories or the reminders stays, with that chat behind them.
+ * address of the memories, the reminders or the loops stays, with that chat behind them.
  */
 function chatAtPageLoad(): string | undefined {
   const lastChat = readLastChat();
@@ -252,12 +275,16 @@ function chatAddress(chatId: string | undefined) {
 }
 
 function overChatFromAddress(): PlaceOverChat {
-  return { memories: memoriesFromAddress(), reminders: remindersFromAddress() };
+  return {
+    memories: memoriesFromAddress(),
+    reminders: remindersFromAddress(),
+    loops: loopsAt(decodedPath()),
+  };
 }
 
 function isOverChat(): boolean {
-  const { memories, reminders } = overChatFromAddress();
-  return memories !== undefined || reminders !== undefined;
+  const { memories, reminders, loops } = overChatFromAddress();
+  return memories !== undefined || reminders !== undefined || loops !== undefined;
 }
 
 function isAtFormStep(): boolean {
@@ -274,6 +301,32 @@ function remindersAt(path: string | undefined): RemindersPlace | undefined {
   // A reminder's id has the form of a chat's.
   const reminderId = plainChatId(id);
   return reminderId === undefined ? undefined : { reminderId };
+}
+
+function remindersAddress({ reminderId }: RemindersPlace) {
+  return reminderId === undefined ? '/reminders' : `/reminders/${reminderId}`;
+}
+
+function loopsAt(path: string | undefined): LoopsPlace | undefined {
+  if (path === '/loops') return {};
+  const [, loop, run] = path?.match(/^\/loops\/([^/]*)(?:\/([^/]*))?$/) ?? [];
+  // The ids of loops and runs have the form of a chat's.
+  const loopId = plainChatId(loop);
+  if (loopId === undefined) return undefined;
+  if (run === undefined) return { loopId };
+  const runId = plainChatId(run);
+  return runId === undefined ? undefined : { loopId, runId };
+}
+
+function loopsAddress({ loopId, runId }: LoopsPlace) {
+  if (loopId === undefined) return '/loops';
+  return runId === undefined ? `/loops/${loopId}` : `/loops/${loopId}/${runId}`;
+}
+
+/** The address of a place that a form can be open over, which are the reminders and the loops. */
+function addressOfForms({ reminders, loops }: PlaceOverChat): string | undefined {
+  if (loops) return loopsAddress(loops);
+  return reminders && remindersAddress(reminders);
 }
 
 function memoriesFromAddress(): MemoriesPlace | undefined {
