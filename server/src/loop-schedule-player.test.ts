@@ -521,6 +521,8 @@ async function playSixtyDays(draw: () => number, counts: Map<string, number>): P
 
   async function act(): Promise<void> {
     const rows = await readLoops();
+    // A wish can be refused, as one for a day of the month after its last day.
+    if (rows.length === 0) return;
     const runs = await readRuns();
     const loop = oneOf(rows);
     const waiting = oneOf(runs.filter(({ state }) => state === 'waiting'));
