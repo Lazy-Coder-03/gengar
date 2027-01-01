@@ -37,6 +37,7 @@ const say = vi.fn((words: string) => {
 const takeBack = vi.fn((words: string) => {
   if (line === words) line = '';
 });
+const noteForm = vi.fn();
 const onLoginEnded = vi.fn();
 const scrollIntoView = vi.fn();
 
@@ -65,6 +66,8 @@ function Reminders({ place }: { place: RemindersPlace | undefined }) {
       onRetry={retry}
       say={say}
       takeBack={takeBack}
+      noteForm={noteForm}
+      formStep={{ add: () => {}, leave: () => {} }}
     />
   );
 }
@@ -156,7 +159,7 @@ async function press(pressed: HTMLElement) {
 
 test('a due row is open, and one other row beside it', async () => {
   await open([electrician, tap, plants, reminder('7')]);
-  const all = ['Done', '30 minutes', '2 hours', 'Tomorrow, 09:00', 'Delete'];
+  const all = ['Done', '30 minutes', '2 hours', 'Tomorrow, 09:00', 'Edit', 'Delete'];
   expect(offers('Call the electrician')).toEqual(all);
   expect(offers('Close the tap')).toEqual(all);
   expect(row('Close the tap').querySelector('[aria-expanded]')).toBeNull();
@@ -164,10 +167,10 @@ test('a due row is open, and one other row beside it', async () => {
 
   await press(opener('Water the plants'));
   expect(opener('Water the plants').getAttribute('aria-expanded')).toBe('true');
-  expect(offers('Water the plants')).toEqual(['Pause', 'Delete']);
+  expect(offers('Water the plants')).toEqual(['Edit', 'Pause', 'Delete']);
   await pass(400);
   await press(opener('Water bed 7'));
-  expect(offers('Water bed 7')).toEqual(['Delete']);
+  expect(offers('Water bed 7')).toEqual(['Edit', 'Delete']);
   expect(offers('Water the plants')).toEqual([]);
   expect(opener('Water the plants').getAttribute('aria-expanded')).toBe('false');
   expect(offers('Close the tap')).toEqual(all);
@@ -181,7 +184,7 @@ test('Done names its reminder, and the lengths of a snooze are a group', async (
   const words = 'Pays \u202Eeht rent';
   await open([{ ...electrician, words }]);
   expect(screen.getByRole('button', { name: 'Done, Pays [U+202E]eht rent' })).toBeDefined();
-  const group = screen.getByRole('group', { name: 'Snooze for' });
+  const group = screen.getByRole('group', { name: 'Snooze' });
   expect(within(group).getAllByRole('button')).toHaveLength(3);
   const remove = screen.getByRole('button', { name: 'Delete' });
   expect(document.getElementById(remove.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
@@ -192,15 +195,15 @@ test('Done names its reminder, and the lengths of a snooze are a group', async (
 test('only the lengths the server gives', async () => {
   const hourly: Reminder = { ...electrician, snoozeLengths: ['30-minutes'] };
   await open([hourly, { ...tap, snoozeLengths: [] }]);
-  expect(offers('Call the electrician')).toEqual(['Done', '30 minutes', 'Delete']);
-  expect(offers('Close the tap')).toEqual(['Done', 'Delete']);
-  expect(screen.getAllByText('Snooze for')).toHaveLength(1);
+  expect(offers('Call the electrician')).toEqual(['Done', '30 minutes', 'Edit', 'Delete']);
+  expect(offers('Close the tap')).toEqual(['Done', 'Edit', 'Delete']);
+  expect(screen.getAllByText('Snooze')).toHaveLength(1);
 });
 
 test.each<[string, Reminder, string[]]>([
-  ['snoozed', oven, ['Done', '30 minutes', '2 hours', 'Tomorrow, 09:00', 'Delete']],
-  ['paused', tablet, ['Resume', 'Delete']],
-  ['coming once', reminder('7', { snoozeLengths: ['2-hours'] }), ['Delete']],
+  ['snoozed', oven, ['Done', '30 minutes', '2 hours', 'Tomorrow, 09:00', 'Edit', 'Delete']],
+  ['paused', tablet, ['Edit', 'Resume', 'Delete']],
+  ['coming once', reminder('7', { snoozeLengths: ['2-hours'] }), ['Edit', 'Delete']],
 ])('what an open row offers: %s', async (_, one, offered) => {
   await open([one]);
   await press(opener(one.words));
@@ -213,29 +216,29 @@ test('a due one that repeats can be paused, and resumed once it is', async () =>
     { ...due, id: '1', nextWords: 'Fri 1 Jan 2027, 09:00' },
     { ...due, id: '2', words: 'Feed the cat', nextWords: null },
   ]);
-  expect(offers('Call the electrician')).toEqual(['Done', 'Pause', 'Delete']);
-  expect(offers('Feed the cat')).toEqual(['Done', 'Resume', 'Delete']);
+  expect(offers('Call the electrician')).toEqual(['Done', 'Edit', 'Pause', 'Delete']);
+  expect(offers('Feed the cat')).toEqual(['Done', 'Edit', 'Resume', 'Delete']);
 });
 
-test('an ended row opens and has no button there', async () => {
+test('an ended row opens and offers Set again alone', async () => {
   await open([bulbs, letter]);
   await press(opener('Buy light bulbs'));
   expect(opener('Buy light bulbs').getAttribute('aria-expanded')).toBe('true');
-  expect(offers('Buy light bulbs')).toEqual([]);
+  expect(offers('Buy light bulbs')).toEqual(['Set again']);
   await pass(400);
   await press(opener('Post the letter'));
-  expect(offers('Post the letter')).toEqual([]);
+  expect(offers('Post the letter')).toEqual(['Set again']);
 });
 
 test('the address opens its row and brings it into view', async () => {
   const { goTo } = await open([electrician, plants, tablet], { reminderId: '3' });
-  expect(offers('Water the plants')).toEqual(['Pause', 'Delete']);
+  expect(offers('Water the plants')).toEqual(['Edit', 'Pause', 'Delete']);
   expect(scrollIntoView.mock.contexts.at(-1)).toBe(row('Water the plants'));
   expect(screen.queryByText('This reminder is gone.')).toBeNull();
 
   await goTo({ reminderId: '4' });
   expect(offers('Water the plants')).toEqual([]);
-  expect(offers('Take the vitamin tablet')).toEqual(['Resume', 'Delete']);
+  expect(offers('Take the vitamin tablet')).toEqual(['Edit', 'Resume', 'Delete']);
   expect(scrollIntoView.mock.contexts.at(-1)).toBe(row('Take the vitamin tablet'));
 
   scrollIntoView.mockClear();
@@ -393,7 +396,7 @@ test('a press that waits says Saving after 200 ms, and its row takes no other pr
   const answer = hold(api.markReminderDone);
   await press(button('Call the electrician', 'Done, Call the electrician'));
   await pass(199);
-  const waiting = ['Done', '30 minutes', '2 hours', 'Tomorrow, 09:00', 'Delete'];
+  const waiting = ['Done', '30 minutes', '2 hours', 'Tomorrow, 09:00', 'Edit', 'Delete'];
   expect(offers('Call the electrician')).toEqual(waiting);
   await pass(1);
   expect(offers('Call the electrician')).toEqual(waiting.with(0, 'Saving'));
@@ -739,7 +742,7 @@ test('a lost answer brings no notice of the list, and goes once a look shows the
   serverHas({ ...plants, state: 'paused', nextWords: null });
   act(() => void window.dispatchEvent(new Event('focus')));
   await pass(0);
-  expect(offers('Water the plants')).toEqual(['Resume', 'Delete']);
+  expect(offers('Water the plants')).toEqual(['Edit', 'Resume', 'Delete']);
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -1119,4 +1122,132 @@ test('a later read that moves the marked row takes its focus along', async () =>
   expect(scrollIntoView).not.toHaveBeenCalled();
   expect(focus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ preventScroll: true }));
   focus.mockRestore();
+});
+
+function fieldOf(name: string) {
+  return screen.getByLabelText<HTMLInputElement>(name);
+}
+
+test('edit begins with its values', async () => {
+  const words = 'Water the plants';
+  const wish = { words, day: '2027-01-04', time: '09:00', repeat: 'week', weekDays: [1, 4] };
+  const both = { ...plants, weekDays: [1, 4] };
+  await open([both]);
+  await press(opener(words));
+  await pass(400);
+  await press(button(words, 'Edit'));
+  expect(screen.getByRole('form', { name: 'Edit reminder' })).toBeDefined();
+  const values = ['What', 'Day', 'Time', 'Repeat'].map((name) => fieldOf(name).value);
+  expect(values).toEqual([words, '2027-01-04', '09:00', 'week']);
+  const chosen = screen.getAllByRole<HTMLInputElement>('checkbox').map(({ checked }) => checked);
+  expect(chosen).toEqual([true, false, false, true, false, false, false]);
+  await pass(400);
+
+  await press(screen.getByRole('button', { name: 'Save changes' }));
+  expect(api.changeReminder).toHaveBeenCalledWith('3', wish);
+  expect(api.createReminder).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Whether it was saved is not known. Press Save changes again.',
+  );
+  // Back to the row it began in, which is open as before.
+  await pass(400);
+  await press(screen.getByRole('button', { name: 'Cancel' }));
+  expect(document.activeElement).toBe(button(words, 'Edit'));
+});
+
+test.each<[string, number[], string, number[]]>([
+  ['the weekday of the day goes with it', [1], '2027-01-10', [7]],
+  ['another weekday stays', [2], '2027-01-10', [2]],
+  ['several stay', [1, 4], '2027-01-10', [1, 4]],
+])('in Edit %s', async (_, stored, day, sent) => {
+  await open([{ ...plants, weekDays: stored }]);
+  await press(opener('Water the plants'));
+  await pass(400);
+  await press(button('Water the plants', 'Edit'));
+  await pass(400);
+  fireEvent.change(fieldOf('Day'), { target: { value: day } });
+  await press(screen.getByRole('button', { name: 'Save changes' }));
+  expect(api.changeReminder.mock.calls[0]?.[1]).toMatchObject({ day, weekDays: sent });
+});
+
+test('a weekday that was pressed in Edit stays when the day changes', async () => {
+  await open([{ ...plants, weekDays: [1] }]);
+  await press(opener('Water the plants'));
+  await pass(400);
+  await press(button('Water the plants', 'Edit'));
+  await pass(400);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Tuesday' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Tuesday' }));
+  fireEvent.change(fieldOf('Day'), { target: { value: '2027-01-10' } });
+  await press(screen.getByRole('button', { name: 'Save changes' }));
+  expect(api.changeReminder.mock.calls[0]?.[1]).toMatchObject({ weekDays: [1] });
+});
+
+test('a field that was not touched is saved as another device has changed it', async () => {
+  await open([{ ...plants, weekDays: [1, 4] }]);
+  await press(opener('Water the plants'));
+  await pass(400);
+  await press(button('Water the plants', 'Edit'));
+  fireEvent.change(fieldOf('What'), { target: { value: 'Water the palms' } });
+  const changed = { ...plants, words: 'Water', day: '2027-01-05', time: '18:00', weekDays: [2, 5] };
+  serverHas(changed);
+  act(() => void window.dispatchEvent(new Event('focus')));
+  await pass(400);
+  expect(fieldOf('What').value).toBe('Water the palms');
+  expect(fieldOf('Time').value).toBe('18:00');
+  await press(screen.getByRole('button', { name: 'Save changes' }));
+  expect(api.changeReminder).toHaveBeenCalledWith('3', {
+    words: 'Water the palms',
+    day: '2027-01-05',
+    time: '18:00',
+    repeat: 'week',
+    weekDays: [2, 5],
+  });
+});
+
+test('Set again brings a deleted one back', async () => {
+  await open([electrician, letter]);
+  await press(opener('Post the letter'));
+  expect(offers('Post the letter')).toEqual(['Set again']);
+  await pass(400);
+  await press(button('Post the letter', 'Set again'));
+  expect(screen.getByRole('form', { name: 'Set reminder again' })).toBeDefined();
+  await pass(400);
+  await press(screen.getByRole('button', { name: 'Set reminder' }));
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Whether it was saved is not known. Press Set reminder again.',
+  );
+  await pass(400);
+  const back = { ...comingTap, id: letter.id, words: 'Post the letter' };
+  api.changeReminder.mockResolvedValue({ ok: true, value: back });
+  serverHas(electrician, back);
+  await press(screen.getByRole('button', { name: 'Set reminder' }));
+  expect(rowsUnder('Coming up')).toEqual(['Post the letter']);
+  expect(line).toBe('Reminder set: Post the letter, Mon 4 Jan 2027, 09:00');
+  expect(document.activeElement).toBe(opener('Post the letter'));
+  expect(opener('Post the letter').getAttribute('aria-expanded')).toBe('true');
+});
+
+test('a saved edit ends what an earlier press of its row had to say', async () => {
+  await open([electrician]);
+  api.markReminderDone.mockResolvedValue(refused);
+  await press(button('Call the electrician', 'Done, Call the electrician'));
+  expect(screen.getByRole('alert').textContent).toBe('Not saved. Press Done to try again.');
+  await pass(400);
+  await press(button('Call the electrician', 'Edit'));
+  await pass(400);
+  const moved = { ...electrician, state: 'coming', nextWords: 'Mon 4 Jan 2027, 09:00' } as const;
+  api.changeReminder.mockResolvedValue({ ok: true, value: moved });
+  serverHas(moved);
+  await press(screen.getByRole('button', { name: 'Save changes' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('while a press of its row waits Edit opens nothing', async () => {
+  await open([electrician]);
+  hold(api.markReminderDone);
+  await press(button('Call the electrician', 'Done, Call the electrician'));
+  await pass(400);
+  await press(button('Call the electrician', 'Edit'));
+  expect(screen.queryByRole('form')).toBeNull();
 });

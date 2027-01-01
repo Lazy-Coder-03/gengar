@@ -248,7 +248,11 @@ export function App(props: AppProps) {
   const [openSheet, setOpenSheet] = useState<OpenSheet>();
   const [memoriesVisits] = useState(createVisits);
   const holdsTypedText = () => memoriesVisits.keptTexts.size > 0;
-  const login = useEndedLogin(holdsTypedText, () => {
+  const isReminderFormOpen = useRef(false);
+  const noteReminderForm = useCallback((isOpen: boolean) => {
+    isReminderFormOpen.current = isOpen;
+  }, []);
+  const login = useEndedLogin(holdsTypedText, isReminderFormOpen, () => {
     setAskedChange(undefined);
     setAskedAct(undefined);
     // The notice in the message box says what the sheet cannot, and the sheet would cover it.
@@ -1322,6 +1326,8 @@ export function App(props: AppProps) {
               readAfterChange={reminders.readAfterChange}
               say={statusLine.say}
               takeBack={statusLine.takeBack}
+              noteForm={noteReminderForm}
+              formStep={address.formStep}
             />
           </HoldsTypedText>
         ) : (
@@ -1690,7 +1696,11 @@ function forgetsWhatIsUndone(api: Api, visits: Visits): Api {
  * The first refused request reloads the page. A login refused after that is told, and so is one
  * that ends over a typed text, which a reload would drop.
  */
-function useEndedLogin(holdsTypedText: () => boolean, onEnded: () => void) {
+function useEndedLogin(
+  holdsTypedText: () => boolean,
+  isReminderFormOpen: RefObject<boolean>, // which says itself what a new login would drop
+  onEnded: () => void,
+) {
   const [state, setState] = useState<'unknown' | 'reloading' | 'ended'>('unknown');
   // Several requests can be refused at once, before the page goes and before it renders.
   const isReloading = useRef(false);
@@ -1698,7 +1708,8 @@ function useEndedLogin(holdsTypedText: () => boolean, onEnded: () => void) {
   function handleEnded() {
     if (isReloading.current) return;
     onEnded();
-    isReloading.current = !holdsTypedText() && reloadOnceForLogin();
+    const isTextAtRisk = holdsTypedText() || isReminderFormOpen.current;
+    isReloading.current = !isTextAtRisk && reloadOnceForLogin();
     setState(isReloading.current ? 'reloading' : 'ended');
   }
 

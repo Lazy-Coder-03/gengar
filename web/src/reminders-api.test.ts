@@ -97,6 +97,13 @@ test.each([
 
 const api = createRemindersApi();
 const dueAt = '2026-12-31T12:30:00.000Z';
+const wish = {
+  words: 'Water the plants',
+  day: '2027-01-04',
+  time: '09:00',
+  repeat: 'none',
+} as const;
+const createId = '5b6f3c1e-8d0a-4c55-9b1f-2f6f0c1d7a10';
 
 test.each<[string, () => Promise<unknown>, string, string, unknown]>([
   [
@@ -106,6 +113,14 @@ test.each<[string, () => Promise<unknown>, string, string, unknown]>([
     '/api/reminders/2/snooze',
     { dueAt, length: '2-hours' },
   ],
+  [
+    'Set reminder',
+    () => api.createReminder({ ...wish, createId }),
+    'POST',
+    '/api/reminders',
+    { ...wish, createId },
+  ],
+  ['Save changes', () => api.changeReminder('2', wish), 'PUT', '/api/reminders/2', wish],
   ['Pause', () => api.pauseReminder('2'), 'POST', '/api/reminders/2/pause', undefined],
   ['Resume', () => api.resumeReminder('2'), 'POST', '/api/reminders/2/resume', undefined],
   ['Delete', () => api.deleteReminder('2'), 'DELETE', '/api/reminders/2', undefined],

@@ -25,9 +25,18 @@ export type Reminder = {
 /** In the order of the page. */
 export type RemindersList = { nowWords: string; reminders: Reminder[] };
 
+/** What the owner asks for with the form. The server takes the day and the time for those of Kolkata. */
+export type ReminderWish = Pick<Reminder, 'words' | 'day' | 'time' | 'repeat'> & {
+  weekDays?: number[]; // only for a week
+};
+
 /** What a press asks of a reminder. `dueAt` is the time that it is about, as the list gave it. */
 export type RemindersApi = {
   readReminders(): Promise<Answer<RemindersList>>;
+  /** With a `createId` that is known it gives what was made with it. */
+  createReminder(wish: ReminderWish & { createId: string }): Promise<Answer<Reminder>>;
+  /** Also brings back one that has ended. */
+  changeReminder(id: string, wish: ReminderWish): Promise<Answer<Reminder>>;
   markReminderDone(id: string, dueAt: string): Promise<Answer<ReminderDone>>;
   snoozeReminder(id: string, dueAt: string, length: SnoozeLength): Promise<Answer<Reminder>>;
   pauseReminder(id: string): Promise<Answer<Reminder>>;

@@ -25,7 +25,7 @@ export type RowPresses = Record<string, RowPress>;
 export type PressResult = {
   act?: string; // before the words, which are then those of the reminder
   words: string;
-  isRefused?: boolean;
+  isRefused?: boolean; // without an act, a row or the page has the alert for it
 };
 
 export type RemindersReads = {
@@ -65,6 +65,7 @@ export function useRowPresses(props: RowPressesProps) {
     showInStrip(number, { words: NOT_SAVED_BUT_CHANGED, isRefused: true });
   }
   const pressCountRef = useRef(0);
+  const placeRef = useRef(place);
   const isLeftRef = useRef(false);
   const saidRef = useRef('');
 
@@ -76,6 +77,10 @@ export function useRowPresses(props: RowPressesProps) {
     };
   }, [takeBack]);
 
+  useEffect(() => {
+    placeRef.current = place;
+  }, [place]);
+
   /** Nothing of an earlier press, or of one from another address. */
   function showInStrip(number: number, result: PressResult) {
     setLast((before) => (before?.number === number ? { number, hasStrip: true, result } : before));
@@ -86,17 +91,30 @@ export function useRowPresses(props: RowPressesProps) {
     say(saidRef.current);
   }
 
+  /** For a form that was left by Back, unless another press or another address came since. */
+  function tellLater(number: number, result: PressResult) {
+    if (isLeftRef.current || placeRef.current !== place) return;
+    if (pressCountRef.current !== number) return;
+    showInStrip(number, result);
+    if (!result.isRefused) tell(result);
+  }
+
   function note(id: string, press: RowPress | undefined) {
     setPresses(({ [id]: _, ...others }) => (press ? { ...others, [id]: press } : others));
   }
 
-  async function press(reminder: Reminder, act: ReminderAct) {
-    const { id, dueAt } = reminder;
-    // So that the same words are said anew.
+  /** What an earlier press told goes, and an answer to it that is still to come writes no more. */
+  function beginPress(): number {
     takeBack(saidRef.current);
     pressCountRef.current += 1;
     const number = pressCountRef.current;
     setLast((before) => ({ number, hasStrip: before?.hasStrip === true }));
+    return number;
+  }
+
+  async function press(reminder: Reminder, act: ReminderAct) {
+    const { id, dueAt } = reminder;
+    const number = beginPress();
     note(id, { number, act, dueAt, state: 'saving' });
     const answer = await sendAct(api, reminder, act);
 
@@ -117,11 +135,14 @@ export function useRowPresses(props: RowPressesProps) {
     note(id, { number, act, dueAt, state: isSurelyNotSaved(answer.failure) ? 'refused' : 'lost' });
   }
 
-  return { presses: current, press, last };
+  /** A saved change of the reminder ends what an earlier press had to say. */
+  const forgetPress = (id: string) => note(id, undefined);
+
+  return { presses: current, press, last, tell, tellLater, beginPress, forgetPress };
 }
 
 /** An error of something in front of the server does not tell whether the press was saved. */
-function isSurelyNotSaved(failure: Failure): boolean {
+export function isSurelyNotSaved(failure: Failure): boolean {
   if (failure.kind === 'login-ended') return true;
   return failure.kind === 'refused' && failure.status >= 400 && failure.status < 500;
 }

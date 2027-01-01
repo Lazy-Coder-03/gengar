@@ -3,7 +3,7 @@ import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { MemoryText } from './memory-text.tsx';
 import { useTakesLong } from './remembered-line.tsx';
-import { actsOf, isPaused, type ReminderAct, WORDS_OF_ACT } from './reminder-row-acts.ts';
+import { actsOf, isEnded, isPaused, type ReminderAct, WORDS_OF_ACT } from './reminder-row-acts.ts';
 import { NOT_SAVED_BUT_CHANGED, type RowPress } from './reminder-row-presses.ts';
 import type { Reminder } from './reminders-types.ts';
 import { withCodes } from './shown-characters.ts';
@@ -16,11 +16,12 @@ type ReminderRowProps = {
   press?: RowPress;
   onToggle(): void;
   onPress(act: ReminderAct): void;
+  onEdit(): void;
 };
 
 /** The words and what is known of a reminder, and what an open one offers. */
 export function ReminderRow(props: ReminderRowProps) {
-  const { reminder, isOpen, isMarked, press, onToggle, onPress } = props;
+  const { reminder, isOpen, isMarked, press, onToggle, onPress, onEdit } = props;
   const id = useId();
   const isDue = reminder.state === 'due';
   // One that comes once has no repeat.
@@ -64,13 +65,20 @@ export function ReminderRow(props: ReminderRowProps) {
       {notSent !== undefined && <Failure sentence={notSent} />}
       {press?.state === 'changed' && <Failure sentence={NOT_SAVED_BUT_CHANGED} />}
       {(isDue || isOpen) && (
-        <Acts reminder={reminder} wordsId={wordsId} press={press} onPress={onPress} />
+        <Acts
+          reminder={reminder}
+          wordsId={wordsId}
+          press={press}
+          onPress={onPress}
+          onEdit={onEdit}
+        />
       )}
     </li>
   );
 }
 
-function linesUnderWords(reminder: Reminder): (string | null)[] {
+/** The first line has the time, or the repeat of one that has none. */
+export function linesUnderWords(reminder: Reminder): (string | null)[] {
   const { state, dueWords, nextWords, repeatWords, snoozedUntilWords, goneOnWords } = reminder;
   switch (state) {
     case 'due':
@@ -112,15 +120,17 @@ function Failure({ sentence }: { sentence: string }) {
   );
 }
 
-type ActsProps = Pick<ReminderRowProps, 'reminder' | 'press' | 'onPress'> & { wordsId: string };
+type ActsProps = Pick<ReminderRowProps, 'reminder' | 'press' | 'onPress' | 'onEdit'> & {
+  wordsId: string;
+};
 
 /** The buttons of an open row in parts, each with the failure of its own press under it. */
-function Acts({ reminder, wordsId, press, onPress }: ActsProps) {
+function Acts({ reminder, wordsId, press, onPress, onEdit }: ActsProps) {
   const snoozeId = useId();
   const acts = actsOf(reminder);
   const snoozes = acts.includes('done') ? reminder.snoozeLengths : [];
   const pauseOrResume = acts.find((act) => act === 'pause' || act === 'resume');
-  if (acts.length === 0) return null;
+  const isHeld = press?.state === 'saving';
 
   function button(act: ReminderAct) {
     return (
@@ -154,22 +164,36 @@ function Acts({ reminder, wordsId, press, onPress }: ActsProps) {
         // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the fields of a form
         <div role="group" aria-labelledby={snoozeId}>
           <p id={snoozeId} className="reminder-row-label">
-            Snooze for
+            Snooze
           </p>
           <div className="reminder-row-buttons">{snoozes.map(button)}</div>
           {failureOf(...snoozes)}
         </div>
       )}
-      {pauseOrResume && (
-        <div>
-          {button(pauseOrResume)}
-          {failureOf('pause', 'resume')}
+      <div>
+        <div className="reminder-row-buttons">
+          <button
+            type="button"
+            className="reminder-row-act reminder-row-edit quiet-button"
+            aria-describedby={wordsId}
+            aria-disabled={isHeld}
+            onClick={() => {
+              if (!isHeld) onEdit();
+            }}
+            onKeyDown={ignoreHeldEnter}
+          >
+            {isEnded(reminder) ? 'Set again' : 'Edit'}
+          </button>
+          {pauseOrResume && button(pauseOrResume)}
+        </div>
+        {failureOf('pause', 'resume')}
+      </div>
+      {acts.includes('delete') && (
+        <div className="reminder-row-delete">
+          {button('delete')}
+          {failureOf('delete')}
         </div>
       )}
-      <div className="reminder-row-delete">
-        {button('delete')}
-        {failureOf('delete')}
-      </div>
     </div>
   );
 }

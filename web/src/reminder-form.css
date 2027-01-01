@@ -1,0 +1,170 @@
+.reminder-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  margin-top: var(--space-4);
+}
+
+.reminder-form-part {
+  display: block;
+  min-width: 0;
+}
+
+.reminder-form-label {
+  display: block;
+  margin-bottom: var(--space-8);
+  padding: 0;
+  font-weight: 500;
+}
+
+.reminder-form-field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: max(44px, 1.5rem + var(--space-16));
+  margin: 0;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-8);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.reminder-form-select {
+  position: relative;
+}
+
+.reminder-form-select > select {
+  appearance: none;
+  /* Under large text the chosen words take two lines. */
+  height: auto;
+  padding-block: var(--space-8);
+  padding-right: calc(var(--space-12) + 20px + var(--space-8));
+  white-space: normal;
+}
+
+/* A press goes to the field under it. */
+.reminder-form-select > svg {
+  position: absolute;
+  top: calc(50% - 10px);
+  right: var(--space-12);
+  pointer-events: none;
+}
+
+/* Under each other where one of them would get less than 8rem. */
+.reminder-form-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-16);
+}
+
+.reminder-form-when > div {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.reminder-form-zone {
+  margin: var(--space-8) 0 0;
+  color: var(--color-text-muted);
+}
+
+.reminder-form-week {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.reminder-form-week-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+/* A chosen one has the look of any chosen option. */
+.reminder-form-week-day {
+  position: relative;
+  display: grid;
+  place-content: center;
+  min-width: 4rem;
+  min-height: 44px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.reminder-form-week-day:has(:checked) {
+  border-color: var(--color-edge);
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+/* Unseen over the whole of its label, where a screen reader finds it. */
+.reminder-form-week-day > input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  /* Room for the ring when Tab brings it into view. */
+  scroll-margin-block: var(--space-8);
+  opacity: 0;
+  cursor: inherit;
+}
+
+.reminder-form-week-day:has(:focus-visible) {
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .reminder-form-week-day:hover {
+    background: var(--color-selected);
+  }
+
+  .reminder-form-week-day:has(:checked):hover {
+    background: var(--color-line);
+  }
+}
+
+.reminder-form-week-day:active {
+  background: var(--color-line);
+}
+
+.reminder-form > .memory-correction-problem,
+.reminder-form > .memory-correction-buttons {
+  margin-top: 0;
+}
+
+.reminder-form > .memory-correction-problem[data-waiting] {
+  visibility: hidden;
+}
+
+.reminder-form-login {
+  align-self: flex-start;
+}
+
+/* 104 wide at the default text size. */
+.reminder-form .memory-correction-button {
+  min-width: 6.5rem;
+}
+
+/* The word at rest, unseen, so that the button keeps its width while it saves. */
+.reminder-form .memory-correction-button[data-act="save"]::after {
+  content: attr(data-word);
+}
+
+/* Every edge is drawn there, and no fill. */
+@media (forced-colors: active) {
+  .reminder-form-week-day:has(:checked) {
+    border: 2px solid Highlight;
+  }
+
+  /* The signs that open the pickers follow the scheme, and the field is light where the system is. */
+  .reminder-form-field {
+    color-scheme: light dark;
+  }
+}

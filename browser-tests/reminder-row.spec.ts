@@ -154,7 +154,7 @@ for (const { width, height, textSize } of WIDTHS) {
     }, textSize);
     const due = region(page).getByRole('listitem').first();
     await expect(due).toContainText('Thu 31 Dec 2026, 18:00, sent late');
-    await expect(due.getByRole('button')).toHaveCount(6);
+    await expect(due.getByRole('button')).toHaveCount(7);
     await page.waitForTimeout(500);
     await due.getByRole('button', { name: '2 hours' }).click();
     await expect(due.getByRole('alert')).toHaveText('Not saved. Press 2 hours to try again.');
@@ -162,7 +162,7 @@ for (const { width, height, textSize } of WIDTHS) {
     const column = await placeOf(due);
     expect(await region(page).evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
     const buttons = await region(page).locator('.reminder-row-acts button').all();
-    expect(buttons).toHaveLength(8);
+    expect(buttons).toHaveLength(10);
     let bottomBefore = 0;
     for (const button of buttons) {
       const name = await button.textContent();
@@ -265,6 +265,8 @@ test('the keyboard marks one as done, and the focus shows on the next', async ({
   await page.goto('/reminders');
   await expect(region(page)).toBeFocused();
   await page.waitForTimeout(500);
+  await page.keyboard.press('Tab');
+  await expect(region(page).getByRole('button', { name: 'New reminder' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(doneButton(page, 'one')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -410,6 +412,7 @@ test('a press that waits moves nothing under an owner who scrolled on', async ({
     await promise;
     await route.fallback();
   });
+  await expect(row(page, 'Bill 3.')).toBeVisible();
   await page.waitForTimeout(500);
   await row(page, 'Bill 3.').getByRole('button', { name: '2 hours' }).click();
   await row(page, 'Bill 7.').evaluate((one) => one.scrollIntoView());
