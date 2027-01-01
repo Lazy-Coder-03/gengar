@@ -40,6 +40,10 @@ test.each([
     'notifying',
     /Nothing about notifying is set in this chat: keep the wish as a point for later\./,
   ],
+  [
+    'a wish for a reminder',
+    /No reminder can be set in this chat: when the owner asks for one, say that it is set in any other chat\./,
+  ],
   ['the pin', /never remember\b.*`suggestPin`/s],
   [
     'what comes from the server',

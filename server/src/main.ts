@@ -24,6 +24,7 @@ import { loginSettingsFrom } from './login-settings.ts';
 import { createMeetingLists } from './meeting-lists.ts';
 import { createMeetingSaving } from './meeting-saving.ts';
 import { createMeetings } from './meetings.ts';
+import type { Origin } from './memory.ts';
 import { createMemoryExport } from './memory-export.ts';
 import { createMemoryParts, type MemoryParts } from './memory-parts.ts';
 import { applyMigrations } from './migrate.ts';
@@ -35,11 +36,12 @@ import {
   SCRIPTED_USAGE,
 } from './model.ts';
 import { addPage } from './page.ts';
-import { createPushDevices } from './push-devices.ts';
+import { createPushDevices, type PushDevices } from './push-devices.ts';
 import { createPushKey } from './push-key.ts';
 import { createPushSender } from './push-sender.ts';
+import { REMINDER_INSTRUCTIONS } from './reminder-instructions.ts';
 import { createReminderSchedule } from './reminder-schedule.ts';
-import { createReminders } from './reminders.ts';
+import { createReminders, type Reminders } from './reminders.ts';
 import { createReplies } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
 import { createSessionFiles } from './session-files.ts';
@@ -77,11 +79,15 @@ function agentSettingsFrom(environment: Record<string, string | undefined>) {
 
 async function createAgent(
   settings: ReturnType<typeof agentSettingsFrom>,
-  memory: MemoryParts,
+  {
+    memory,
+    reminders,
+    pushDevices,
+  }: { memory: MemoryParts; reminders: Reminders; pushDevices: PushDevices },
 ): Promise<Agent> {
   const { configDirectory, path, home, apiKey, code, commands } = settings;
-  // Imported here, in `codeToolsFrom` and in `loadAgentTools`, so development mode never loads the
-  // Agent SDK.
+  // Imported here, in `codeToolsFrom`, `reminderToolsFrom` and `loadAgentTools`, so development mode
+  // never loads the Agent SDK.
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const { ABOUT_TOOL_NAMES, createAboutTools, readRelease } = await import('./about-tools.ts');
   const release = readRelease(join(import.meta.dirname, '../..'));
@@ -104,6 +110,7 @@ async function createAgent(
         toolNames: ABOUT_TOOL_NAMES,
       },
       memory: await memory.loadAgentTools(),
+      reminders: await reminderToolsFrom(reminders, pushDevices),
     }),
     configDirectory,
     whyAgentCannotSend: () => whyAgentCannotSend({ apiKey, configDirectory }),
@@ -118,6 +125,16 @@ async function codeToolsFrom(settings: CodeHelperSettings) {
     server: (beforeRead: () => Promise<void>) =>
       createCodeTools({ helper, copiesDirectory, beforeRead }),
     toolNames: CODE_TOOL_NAMES,
+  };
+}
+
+async function reminderToolsFrom(reminders: Reminders, devices: PushDevices) {
+  const { createReminderTools, REMINDER_TOOL_NAMES } = await import('./reminder-tools.ts');
+  return {
+    server: (origin: Origin) =>
+      createReminderTools({ reminders, devices, origin, now: () => new Date() }),
+    toolNames: REMINDER_TOOL_NAMES,
+    instructions: REMINDER_INSTRUCTIONS,
   };
 }
 
@@ -143,6 +160,8 @@ const agentSettings = login.mode === 'development' ? undefined : agentSettingsFr
 const databaseUrl = databaseUrlFrom(process.env.GENGAR_DATABASE_URL);
 const pool = createDatabasePool(databaseUrl);
 const memory = createMemoryParts(pool, meaningSocket);
+const reminders = createReminders({ pool, now: () => new Date() });
+const pushDevices = createPushDevices({ pool, mode: pushMode, now: () => new Date() });
 const port = portFrom(process.env.GENGAR_PORT);
 // Development mode has no public address, and the page is opened on this machine.
 const origin = login.mode === 'development' ? `http://127.0.0.1:${port}` : login.publicOrigin;
@@ -157,12 +176,10 @@ const agent: Agent =
         }),
         whyAgentCannotSend: () => undefined,
       }
-    : await createAgent(agentSettings, memory);
+    : await createAgent(agentSettings, { memory, reminders, pushDevices });
 
 const store = createStore(pool);
 const meetings = createMeetings({ pool });
-const reminders = createReminders({ pool, now: () => new Date() });
-const pushDevices = createPushDevices({ pool, mode: pushMode, now: () => new Date() });
 const app = buildApp(login);
 const credit = createCredit(store, creditSettingsFrom(process.env));
 const titles = createTitles({ store, ...agent, credit });

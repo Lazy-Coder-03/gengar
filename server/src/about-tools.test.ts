@@ -116,6 +116,7 @@ test.each([
   expect(text).toContain(`Running commands: ${commands}`);
   expect(text).toContain(`Reading code: ${code}`);
   expect(text).toContain('Remembering across chats: on');
+  expect(text).toContain('Reminders: on');
 });
 
 test('a long changelog stays within the limit and names the releases left out', async () => {
