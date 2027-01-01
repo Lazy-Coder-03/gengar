@@ -11,6 +11,7 @@ import './reminder-row.css';
 
 // The words can come from a file or from code, and the chat that said so is long past.
 const BESIDE_OTHER_TEXT = 'Set beside text that is not yours. Check the words.';
+const HOW_TO_CONFIRM = 'If they are right, press Edit and then Save changes.';
 
 type ReminderRowProps = {
   reminder: Reminder;
@@ -23,6 +24,11 @@ type ReminderRowProps = {
   onEdit(): void;
 };
 
+/** One that has ended has no Edit. */
+function besideOtherText(reminder: Reminder): string {
+  return isEnded(reminder) ? BESIDE_OTHER_TEXT : `${BESIDE_OTHER_TEXT} ${HOW_TO_CONFIRM}`;
+}
+
 /** The words and what is known of a reminder, and what an open one offers. */
 export function ReminderRow(props: ReminderRowProps) {
   const { reminder, isOpen, isMarked, press, onToggle, onPress, onEdit } = props;
@@ -31,7 +37,7 @@ export function ReminderRow(props: ReminderRowProps) {
   // One that comes once has no repeat.
   const lines = [
     ...linesUnderWords(reminder),
-    reminder.madeBesideOtherText ? BESIDE_OTHER_TEXT : null,
+    reminder.madeBesideOtherText ? besideOtherText(reminder) : null,
   ].filter((line) => line !== null);
   const linesIds = lines.map((_, index) => `${id}-line-${index}`);
   const wordsId = `${id}-words`;

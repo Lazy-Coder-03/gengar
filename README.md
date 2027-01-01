@@ -254,7 +254,7 @@ The rules for the words, the day and the time are [those of the page](#setting-a
 
 A chat can hold text that is not yours, [as for the memory](#memory): from a command, a file that you send, or code. In such a chat:
 
-- a reminder can be set. It is marked, and no chat that holds only your text is told its words: the agent reads `words not shown: set beside text that is not the owner's` there, until the words are changed on the page or in a chat without such text;
+- a reminder can be set. It is marked, and no chat that holds only your text is told its words: the agent reads `words not shown: set beside text that is not the owner's` there, until you press Save changes in its form on the page, also with the same words, or the words are changed in a chat without such text;
 - a change and a delete are refused, and the reminder stays as it is. The agent gets this sentence:
 
 ```

@@ -207,6 +207,27 @@ test.each([
   expect(values().slice(1, 3)).toEqual([day, time]);
 });
 
+test.each<[string, Partial<Reminder>, string, string]>([
+  ['Edit', {}, 'Edit', 'Save changes'],
+  ['Set again', { state: 'deleted', goneOnWords: 'Soon' }, 'Set again', 'Set reminder'],
+])('the form says what saving does to the mark: %s', async (_name, changes, act, saveWord) => {
+  const sentence = `Set beside text that is not yours. ${saveWord} says that the words are right.`;
+  await open([{ ...plants, ...changes, madeBesideOtherText: true }]);
+  await press(button('Water the plants'));
+  await pass(400);
+  await press(button(act));
+  expect(field('What').getAttribute('aria-describedby')).toBe(screen.getByText(sentence).id);
+});
+
+test('a form of words that are the owner’s has no such line', async () => {
+  await open([plants]);
+  await press(button('Water the plants'));
+  await pass(400);
+  await press(button('Edit'));
+  expect(field('What').hasAttribute('aria-describedby')).toBe(false);
+  expect(screen.queryByText(/not yours/)).toBeNull();
+});
+
 test('On comes with Every week', async () => {
   await openForm();
   type('Repeat', 'week');

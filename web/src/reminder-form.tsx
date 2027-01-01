@@ -84,6 +84,7 @@ export function ReminderForm(allProps: ReminderFormProps) {
   const buttonsRef = useRef<HTMLDivElement>(null);
   // When the buttons came, or a sentence moved them.
   const buttonsMovedAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const isBesideOtherText = reminder?.madeBesideOtherText === true;
   const hasProblem = hasLoginEnded || problem !== undefined;
 
   useEffect(() => {
@@ -204,6 +205,7 @@ export function ReminderForm(allProps: ReminderFormProps) {
           ref={wordsRef}
           className="reminder-form-field"
           type="text"
+          aria-describedby={isBesideOtherText ? `${id}-beside` : undefined}
           required
           maxLength={200}
           dir="auto"
@@ -213,6 +215,11 @@ export function ReminderForm(allProps: ReminderFormProps) {
           readOnly={isSaving}
           onChange={(event) => touch({ words: event.target.value })}
         />
+        {isBesideOtherText && (
+          <p id={`${id}-beside`} className="reminder-form-hint">
+            Set beside text that is not yours. {saveWord} says that the words are right.
+          </p>
+        )}
       </div>
       <div className="reminder-form-part">
         <div className="reminder-form-when">
@@ -245,7 +252,7 @@ export function ReminderForm(allProps: ReminderFormProps) {
             />
           </div>
         </div>
-        <p className="reminder-form-zone">Times are Kolkata time.</p>
+        <p className="reminder-form-hint">Times are Kolkata time.</p>
       </div>
       <div className="reminder-form-part">
         <label className="reminder-form-label" htmlFor={`${id}-repeat`}>

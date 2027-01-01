@@ -508,28 +508,13 @@ databaseTest('never before the claimed time', async () => {
   });
 });
 
-databaseTest('new words are the words of the owner', async () => {
-  const { id } = await make(once);
-  await pool.query('update reminders set made_beside_other_text = true');
-  expect(await change(id, { ...once, timeOfDay: '10:00' })).toMatchObject({
-    madeBesideOtherText: true,
-  });
-  const words = 'Call the plumber';
-  expect(await change(id, { ...once, timeOfDay: '10:00', words })).toMatchObject({
-    madeBesideOtherText: false,
-  });
-  await pool.query('update reminders set made_beside_other_text = true');
-  expect(await change(id, { ...once, timeOfDay: '11:00' })).toMatchObject({
-    madeBesideOtherText: false,
-  });
-});
-
-databaseTest('stored words saved again with another time keep the mark', async () => {
-  for (const typed of ['ℹ\u200d❤', 'বাহ্\u200c, কাজ্\u200d শেষ', 'অক্\u200cষর ❤\ufe0f\u200d🔥']) {
-    const { id, words } = await make({ ...once, words: typed });
+databaseTest('whoever saves the words on the page has checked them', async () => {
+  for (const changes of [{}, { timeOfDay: '10:00' }, { words: 'Call the plumber' }]) {
+    const { id } = await make(once);
     await pool.query('update reminders set made_beside_other_text = true where id = $1', [id]);
-    const changed = await change(id, { ...once, words, timeOfDay: '10:00' });
-    expect(changed).toMatchObject({ words, madeBesideOtherText: true });
+    expect(await change(id, { ...once, ...changes })).toMatchObject({
+      madeBesideOtherText: false,
+    });
   }
 });
 
