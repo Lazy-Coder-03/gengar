@@ -144,7 +144,7 @@ export function RunPage(props: RunPageProps) {
       {isLoaded && goesOn(run, chat.phase, waitingCommandIds.length > 0) && (
         <RunFoot
           loopName={props.read.loopName}
-          replyId={chat.messages.findLast(({ role }) => role === 'assistant')?.id}
+          replyCount={chat.messages.filter(({ role }) => role === 'assistant').length}
           onStop={stopRun}
         />
       )}
