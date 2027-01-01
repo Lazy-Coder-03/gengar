@@ -70,6 +70,14 @@
   color: var(--color-text-muted);
 }
 
+.reminder-form-hint p {
+  margin: 0;
+}
+
+.reminder-form-stored-words {
+  color: var(--color-text);
+}
+
 .reminder-form-week {
   margin: 0;
   padding: 0;

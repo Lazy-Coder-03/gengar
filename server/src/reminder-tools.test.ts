@@ -598,7 +598,10 @@ databaseTest('nothing is set when the devices cannot be read', async () => {
       refusal('Not saved: the devices could not be read just now. Nothing was set.'),
     );
   }
-  expect(log).toHaveBeenCalledTimes(5);
+  // The kind alone: the message of an error can hold what is private.
+  expect(log.mock.calls).toEqual(
+    Array(5).fill(['The devices could not be read for a reminder (Error)']),
+  );
   expect(await readRows()).toEqual([]);
   // What set nothing does not count toward the five.
   expect((await call('set', ONCE)).isError).toBe(false);
