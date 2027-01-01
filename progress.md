@@ -34,6 +34,14 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2027-01-01 — Reminders, with notifications to the phone (run 20261231-233333-reminders, Lazy-Coder-03)
+
+- Landed on main in 28 pull requests, #516 to #565: a reminder is set, changed and deleted in a chat and on the page at `/reminders` (`web/src/reminders-page.tsx`, `web/src/reminder-form.tsx`, `server/src/reminders.ts`, `server/src/reminder-routes.ts`); each due time is claimed once and sent by Web Push to every device with notifications on (`server/src/reminder-schedule.ts`, `server/src/push-sender.ts`, `web/public/service-worker.js`); a reminder that reached no device is told in every chat (`web/src/failed-reminders.ts`); the agent sets, changes and deletes them with five tools (`server/src/reminder-tools.ts`), and the chat shows what it did (`web/src/reminder-line.tsx`). The table is `server/migrations/0021_reminders.sql`.
+- It unblocks loops (#115), the next run. Releases 0.7.0, 0.8.0 and 0.9.0 in `CHANGELOG.md` hold the owner's lines. Open: #566 (the caret of the message box, closes #562).
+- Checked: `npm run check` exits 0 on `6ad3bac8` (main with #565) in 1,297 s; the 13 browser specs of the plan give 242 passed and 36 skipped by project. No milestone box is ticked, as none describes reminders.
+- Not checked: a real push service, a real phone (Safari and its keyboard included), a screen reader, the real model with the tools, the migrations on the live database. Nothing of this is live (#436).
+- Next: #566; the issues #558 to #561 and #567, the small points of the reviews; loops (#115). #430, #436 and #293 wait for the owner. The session note: `docs/sessions/s_20270101-1645-lazy-coder-03.md`.
+
 ## 2026-12-31 — First meeting, Gengar gets to know its owner (run 20261231-142855-first-meeting, Lazy-Coder-03)
 
 - Landed on main in pull requests #499, #500, #503, #505, #506, #507, #508 and #510: a meeting is a chat marked on the server and opened once (`server/src/meetings.ts`, `server/src/meeting-routes.ts`, `server/migrations/0019_first_meeting.sql`); its point lists (`server/src/meeting-lists.ts`); its agent with `propose_points` and its own instructions (`server/src/meeting-tools.ts`, `server/src/meeting-instructions.ts`); Save as one transaction (`server/src/meeting-saving.ts`); on the page the point list with Kept and Keep, and Save under it (`web/src/point-list.tsx`, `web/src/message-list.tsx`, `web/src/use-meeting.ts`).
@@ -48,7 +56,7 @@ working session or idleflow run.
 - Server: reads of all memories and of one with its history (`server/src/memory-reads.ts`), the owner's corrections (`server/src/memory-owner.ts`), a deletion that forgets the source message (`server/src/memory-forgetting.ts`), and the export as Markdown files in one zip (`server/src/memory-export.ts`, `server/src/zip.ts`) with its sheet (`web/src/export-sheet.tsx`).
 - The last pull request was #492 (the glide of the dots, T21).
 - Checked: `npm run check` passes with 9,868 tests, 1 skipped. Six UI checks were never seen rendered, so the UI is not reviewed by eye for them (`run.sh unseen` lists them; they need a phone).
-- Next: #486, #350, #113, #114 and #115. #430 and #436 wait for the owner. The session note: `docs/sessions/s_20261231-1306-lazy-coder-03.md`.
+- Done since: the small points of the map (#486) are on `main` (ae994efb, pull request #496). Next: #350, #113, #114 and #115. #430 and #436 wait for the owner. The session note: `docs/sessions/s_20261231-1306-lazy-coder-03.md`.
 
 ## 2026-12-30 — Memory on the page: the remembered line with Undo, and the list before a delete (run 20261229-123435-memory-page, Lazy-Coder-03)
 
