@@ -186,7 +186,7 @@ const STATES: { name: string; browser: Browser; devicesOn: number; words: string
     ],
   },
   {
-    name: 'turned off from another device',
+    name: 'gone off without a word of the server',
     browser: { permission: 'default', wasTurnedOn: true },
     devicesOn: 1,
     words: [

@@ -942,6 +942,31 @@ test.each([
   },
 );
 
+test('a device that the server no longer has calls the others others', async () => {
+  await turnOnHere();
+  await findItOff();
+  const words = 'Notifications are on for 1 other device.';
+  expect(screen.getByText(words)).toBeDefined();
+  cleanup();
+  await open();
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+  expect(screen.getByText(words)).toBeDefined();
+  // The answer to this press is lost, so the server can have it again.
+  api.turnOnDevice.mockResolvedValue(noConnection);
+  api.turnOffDevice.mockResolvedValue(noConnection);
+  await press(button('Turn on notifications'));
+  expect(screen.getByText(/^Notifications are still set for 1 device,/)).toBeDefined();
+});
+
+test('a device that learns by its press that it is off calls the others others', async () => {
+  await turnOnHere();
+  api.turnOnDevice.mockResolvedValue(STOPPED);
+  serverSays({ devicesOn: 1 });
+  await press(button('Turn off on the others'));
+  expect(api.turnOffOthers).not.toHaveBeenCalled();
+  expect(screen.getByText('Notifications are on for 1 other device.')).toBeDefined();
+});
+
 test('a device that was turned off here calls the others others', async () => {
   await turnOnHere();
   serverSays({ devicesOn: 1 });
