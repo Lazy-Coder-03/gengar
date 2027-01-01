@@ -6,6 +6,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 - On a phone, a tap on a notification no longer moves the button out of sight that leads back to a new reminder you were typing (#552).
 - The example that shows after you turn on notifications goes away when you turn them off (#553).
+- A device that you turned off from another one now says that the other is on, not that it can be this one (#556).
 
 ## 0.8.0 (2027-01-01)
 

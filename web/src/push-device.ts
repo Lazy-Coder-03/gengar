@@ -41,11 +41,13 @@ export async function deviceState(): Promise<DeviceState> {
 /**
  * Gives the server the subscription of this device again, since the server can have lost it. A device
  * that was turned off from another one lets go of it, and stays off. Where the server has another key
- * by now, a new one takes its place. `known` is what the server has just said, if it was asked.
+ * by now, a new one takes its place. `known` is what the server has just said, if it was asked, and
+ * `tellDropped` runs once the server surely no longer has the device.
  */
 export async function keepPushDevice(
   api: PushApi,
   known?: Answer<PushSettings>,
+  tellDropped: () => void = () => undefined,
 ): Promise<DeviceState> {
   const state = await deviceState();
   if (state !== 'on') return state;
@@ -57,6 +59,7 @@ export async function keepPushDevice(
   if (!subscription) return 'off';
   const answer = await api.turnOnDevice(sentDevice(subscription));
   if (isRefusedDevice(answer)) {
+    tellDropped();
     await letGo(subscription);
     return 'off';
   }

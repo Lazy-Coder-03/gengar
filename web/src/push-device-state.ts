@@ -29,7 +29,7 @@ export type Push = PushKnown & {
   waitsFor?: PushPress; // stays over a visit to another page
   /** It was turned on here, and is not on, without a press here that asked for that. */
   isOffUnasked: boolean;
-  /** It was turned on here and not turned off here since, so the server can have it. */
+  /** It was turned on here, and neither a press here nor the server said since that it is off. */
   canBeCounted: boolean;
   leaveOff(): void;
   // None for a press that did not count, as another waited.
@@ -51,7 +51,7 @@ export function usePush(
 ): Push {
   const [known, setKnown] = useState<PushKnown>({});
   const [waitsFor, setWaitsFor] = useState<PushPress>();
-  const { mark, keepMark } = useDeviceMark();
+  const { mark, keepMark, isDropped, keepDropped } = useDeviceMark();
   const isPressWaiting = useRef(false); // at once, where the state above is drawn later
   const isLookWaiting = useRef(false);
   const isStarted = useRef(false);
@@ -89,7 +89,7 @@ export function usePush(
         atStart = await api.readPush();
         if (atStart.ok) learn({ settings: atStart.value });
       }
-      const device = await keepPushDevice(api, atStart);
+      const device = await keepPushDevice(api, atStart, () => keepDropped(true));
       if (!isPageShown.current) {
         learn({ device });
         return;
@@ -99,7 +99,7 @@ export function usePush(
       learn(answer.ok ? { device, settings: answer.value } : { device });
       if (!answer.ok && answer.failure.kind === 'login-ended') loginEndedRef.current();
     });
-  }, [api, inTurn, learn]);
+  }, [api, inTurn, learn, keepDropped]);
 
   useEffect(() => {
     // The browser answers at once, and the server maybe never.
@@ -134,6 +134,8 @@ export function usePush(
     return press(
       'device',
       async () => {
+        // The server can have it again from here on, also where its answer is lost.
+        if (wished === 'on') keepDropped(false);
         const problem = await work();
         if (problem !== undefined) return { problem };
         keepMark(wished === 'on' ? 'yes' : undefined);
@@ -147,7 +149,7 @@ export function usePush(
     ...known,
     waitsFor,
     isOffUnasked: mark === 'yes' && known.device !== undefined && known.device !== 'on',
-    canBeCounted: mark !== undefined,
+    canBeCounted: mark !== undefined && !isDropped,
     leaveOff: () => keepMark('left-off'),
     async turnOn() {
       // Within the press, since some browsers ask only there. The owner can leave it unanswered, so
@@ -166,7 +168,11 @@ export function usePush(
       known.device === 'on'
         ? press(
             'others',
-            () => turnOffPushOfOthers(api),
+            async () => {
+              const outcome = await turnOffPushOfOthers(api);
+              if ('device' in outcome) keepDropped(true);
+              return outcome;
+            },
             (before) => withSettings(before, { devicesOn: 1 }),
           )
         : press(
