@@ -89,6 +89,7 @@ export function Ledge(props: LedgeProps) {
   const placeholder = takesNothing ? TAKES_NOTHING : PLACEHOLDER;
   const fieldId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
+  const putCaretAtEnd = useCaretAtEnd();
   const takesFiles = files !== undefined;
   const scroll = useSharedScroll({ chatKey, chosen, text, takesFiles, field });
   const shownChatKey = useRef(chatKey);
@@ -214,6 +215,7 @@ export function Ledge(props: LedgeProps) {
                 readOnly={phase === 'sending' || takesNothing}
                 onChange={(event) => props.onTextChange(event.target.value)}
                 onKeyDown={pressKey}
+                onFocus={putCaretAtEnd}
                 onPaste={pasteFiles}
                 onScroll={scroll.noteView}
                 aria-autocomplete={commandList && 'list'}
@@ -249,6 +251,20 @@ export function Ledge(props: LedgeProps) {
       </div>
     </form>
   );
+}
+
+/**
+ * A field that is drawn with words in it has its caret before them, and the next words would land
+ * there. This puts it after them at the first focus; a press then still puts it where it was made.
+ * Not as the field is drawn: in Safari the focus goes where a selection is set.
+ */
+function useCaretAtEnd() {
+  const hadFocus = useRef(false);
+  return ({ target }: FocusEvent<HTMLTextAreaElement>) => {
+    if (hadFocus.current) return;
+    hadFocus.current = true;
+    target.setSelectionRange(target.value.length, target.value.length);
+  };
 }
 
 type SharedScrollParts = {

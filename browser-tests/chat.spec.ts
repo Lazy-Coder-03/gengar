@@ -175,3 +175,41 @@ test('a sent message still appears with reduced motion', async ({ page }) => {
   await expect(sentMessages(page)).toBeInViewport();
   await expect(sentMessages(page)).toHaveCSS('opacity', '1');
 });
+
+const TYPED = `In May they need water.\n${'And the onions?\n'.repeat(12)}In June`;
+
+test.describe('words typed before another page was opened', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/');
+    await field(page).fill(TYPED);
+    await page.evaluate(() => history.pushState(null, '', '/reminders'));
+    await page.evaluate(() => window.dispatchEvent(new PopStateEvent('popstate')));
+    await expect(page.locator('.ledge')).toHaveCount(0);
+    await page.goBack();
+    await expect(field(page)).toHaveValue(TYPED);
+  });
+
+  test('by keyboard the next ones go on after them, in sight', async ({ page }) => {
+    await expect(field(page)).not.toBeFocused();
+    await expect(async () => {
+      await page.keyboard.press('Tab');
+      await expect(field(page)).toBeFocused({ timeout: 50 });
+    }).toPass({ intervals: [0] });
+    await page.keyboard.type(' too');
+    await expect(field(page)).toHaveValue(`${TYPED} too`);
+    const hiddenBelow = await field(page).evaluate((one) => {
+      const padding = Number.parseFloat(getComputedStyle(one).paddingBottom);
+      return one.scrollHeight - one.scrollTop - one.clientHeight - padding;
+    });
+    expect(hiddenBelow).toBeLessThanOrEqual(1);
+  });
+
+  test('a press puts the caret where it was made', async ({ page }) => {
+    await field(page).evaluate((one) => one.scrollTo(0, 0));
+    const { x, y } = (await field(page).boundingBox()) ?? { x: 0, y: 0 };
+    await page.mouse.click(x + 2, y + 14);
+    expect(await field(page).evaluate((one) => one.scrollTop)).toBe(0);
+    await page.keyboard.type('Now: ');
+    await expect(field(page)).toHaveValue(`Now: ${TYPED}`);
+  });
+});
