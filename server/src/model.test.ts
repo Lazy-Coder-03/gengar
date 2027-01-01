@@ -870,6 +870,129 @@ test('which tools run: those of the memory by their whole names, without a mark'
   expect(gate.wait).not.toHaveBeenCalled();
 });
 
+const reminderInstruction = 'Ask the clock before you work out a day.';
+
+function toyReminders() {
+  const server = vi.fn((_origin: typeof memoryOrigin) => createSdkMcpServer({ name: 'reminders' }));
+  const toolNames = ['now', 'list', 'set', 'change', 'delete'].map(
+    (name) => `mcp__reminders__${name}`,
+  );
+  return { server, toolNames, instructions: reminderInstruction };
+}
+
+test.each([
+  { name: 'alone', settings: {} },
+  {
+    name: 'beside everything else',
+    settings: { commands, code: toyCode(), about: toyAbout(), memory: toyMemory() },
+  },
+])('a chat has the reminder tools: $name', async ({ settings }) => {
+  const reminders = toyReminders();
+  const gate = gateWith();
+  const abortController = new AbortController();
+  const call = callWith({ commandGate: gate, memoryOrigin });
+  const without = agentOptions({ ...agentSettings, ...settings }, call, abortController);
+  const all = { ...agentSettings, ...settings, reminders };
+  const options = agentOptions(all, call, abortController);
+  // Strict, so an option that loosens the check cannot be there unnoticed.
+  expect(options).toStrictEqual({
+    ...without,
+    systemPrompt: {
+      type: 'custom',
+      prompt: `${promptOf(without)} ${reminderInstruction}`,
+      snapshot: true,
+    },
+    hooks: { PreToolUse: [{ hooks: [expect.any(Function)], onFailure: 'block', timeout: 15 }] },
+    canUseTool: expect.any(Function),
+    mcpServers: {
+      ...('memory' in settings && {
+        code: expect.anything(),
+        gengar: expect.anything(),
+        memory: expect.anything(),
+      }),
+      reminders: reminders.server.mock.results[0]?.value,
+    },
+  });
+  expect(reminders.server.mock.calls).toEqual([[memoryOrigin]]);
+
+  for (const name of reminders.toolNames) {
+    expect(await hookAnswerFrom(options, name)).toEqual({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' },
+    });
+    expect(await promptAnswerFrom(options, name)).toMatchObject({ behavior: 'allow' });
+  }
+  for (const name of ['mcp__reminders__pause', 'mcp__reminders__', 'mcp__other__set', 'set']) {
+    expect(await hookAnswerFrom(options, name)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'deny' },
+    });
+    expect(await promptAnswerFrom(options, name)).toMatchObject({ behavior: 'deny' });
+  }
+  expect(gate.noteCodeRead).not.toHaveBeenCalled();
+});
+
+test.each([
+  { name: 'a meeting', changes: { memoryOrigin, isMeeting: true } },
+  {
+    name: 'a compaction of a meeting',
+    changes: { memoryOrigin, isMeeting: true, isCompaction: true },
+  },
+  { name: 'a compaction', changes: { memoryOrigin, isCompaction: true } },
+  { name: 'a side call', changes: { memoryOrigin, sideCallInstructions: 'Name the chat.' } },
+  { name: 'a call without an origin', changes: {} },
+])('a meeting has none, nor what is no reply of a chat: $name', async ({ changes }) => {
+  const reminders = toyReminders();
+  const settings = { ...agentSettings, commands, about: toyAbout(), memory: toyMeeting() };
+  const call = callWith({ ...changes, commandGate: gateWith() });
+  const options = agentOptions({ ...settings, reminders }, call, new AbortController());
+  expect(reminders.server).not.toHaveBeenCalled();
+  expect(options.mcpServers ?? {}).not.toHaveProperty('reminders');
+  expect(promptOf(options)).toBe(promptOf(agentOptions(settings, call, new AbortController())));
+  if (options.hooks === undefined) return;
+  for (const name of reminders.toolNames) {
+    expect(await hookAnswerFrom(options, name)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'deny' },
+    });
+    expect(await promptAnswerFrom(options, name)).toMatchObject({ behavior: 'deny' });
+  }
+});
+
+test('the prompt is the same for every chat', () => {
+  const settings = { ...agentSettings, commands, memory: toyMemory(), reminders: toyReminders() };
+  const promptFor = (chatId: string) => {
+    const origin = { chatId, replyId: `${chatId}0`, sessionId: `session-${chatId}` };
+    return promptOf(
+      agentOptions(settings, callWith({ memoryOrigin: origin }), new AbortController()),
+    );
+  };
+  expect(promptFor('3')).toBe(promptFor('4'));
+  expect(promptFor('3').endsWith(`${memoryInstruction} ${reminderInstruction}`)).toBe(true);
+});
+
+test('a step of the reminder tools is stored as it comes', async () => {
+  const input = { words: 'Call the electrician', day: '2027-01-01', time: '09:00', repeat: 'none' };
+  const result = '{"act":"set","id":"7","words":"Call the electrician"}';
+  const refused = 'Not saved: this day does not exist.';
+  const block = { ...readBlock, name: 'mcp__reminders__set', input };
+  const model = modelSending(
+    assistantBlocks([
+      { ...block, id: 'set-1' },
+      { ...block, id: 'set-2' },
+    ]),
+    userMessage([
+      { type: 'tool_result', tool_use_id: 'set-1', content: [{ type: 'text', text: result }] },
+      { type: 'tool_result', tool_use_id: 'set-2', content: refused, is_error: true },
+    ]),
+    successResult,
+  );
+  const { pieces } = await readReply(model, callWith());
+  expect(pieces).toMatchObject([
+    { callId: 'set-1', input },
+    { callId: 'set-2', input },
+    { callId: 'set-1', status: 'done', result },
+    { callId: 'set-2', status: 'failed', result: refused },
+  ]);
+});
+
 const meetingInstruction = 'Get to know the owner.';
 
 /** The toy memory with the tools that a meeting has in its place. */
