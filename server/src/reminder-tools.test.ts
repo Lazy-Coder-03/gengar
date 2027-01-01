@@ -588,8 +588,18 @@ databaseTest('a failure is a sentence, and the log has its kind alone', async ()
 });
 
 databaseTest('nothing is set when the devices cannot be read', async () => {
-  const settings = () => Promise.reject(new Error('Out of reach'));
+  const settings = vi.fn(devices.settings);
+  for (let failure = 1; failure <= 5; failure += 1) {
+    settings.mockRejectedValueOnce(new Error('Out of reach'));
+  }
   const call = callsOf(await startReply(), { devices: { ...devices, settings } });
-  expect((await call('set', ONCE)).isError).toBe(true);
+  for (let failure = 1; failure <= 5; failure += 1) {
+    expect(await call('set', ONCE)).toEqual(
+      refusal('Not saved: the devices could not be read just now. Nothing was set.'),
+    );
+  }
+  expect(log).toHaveBeenCalledTimes(5);
   expect(await readRows()).toEqual([]);
+  // What set nothing does not count toward the five.
+  expect((await call('set', ONCE)).isError).toBe(false);
 });

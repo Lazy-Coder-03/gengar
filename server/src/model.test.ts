@@ -936,7 +936,6 @@ test.each([
     name: 'a compaction of a meeting',
     changes: { memoryOrigin, isMeeting: true, isCompaction: true },
   },
-  { name: 'a compaction', changes: { memoryOrigin, isCompaction: true } },
   { name: 'a side call', changes: { memoryOrigin, sideCallInstructions: 'Name the chat.' } },
   { name: 'a call without an origin', changes: {} },
 ])('a meeting has none, nor what is no reply of a chat: $name', async ({ changes }) => {

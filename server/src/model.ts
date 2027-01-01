@@ -419,8 +419,9 @@ export function agentOptions(
   if (call.sideCallInstructions !== undefined) return options;
   if (call.isMeeting) return meetingOptions(options, input, call);
   const memory = call.memoryOrigin && input.memory;
-  // A compaction calls no tool. The agent's program goes on with the chat's recorded prompt and tools.
-  const reminders = call.isCompaction ? undefined : call.memoryOrigin && input.reminders;
+  // A compaction calls no tool, but gets them all: its request has to begin as the chat's others do,
+  // or the whole chat is read past its cache.
+  const reminders = call.memoryOrigin && input.reminders;
   const abilities = [input.commands, input.about, memory, reminders];
   if (abilities.every((ability) => ability === undefined)) return options;
 
