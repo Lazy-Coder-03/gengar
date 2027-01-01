@@ -30,6 +30,7 @@ export const REMINDER_TOOL_NAMES = [
 const MOST_SET = 5;
 
 const NOT_READ = 'The reminders could not be read just now.';
+const DEVICES_NOT_READ = 'Not saved: the devices could not be read just now. Nothing was set.';
 const NOT_KNOWN =
   'This failed, and it is not known whether anything was changed. Look with `mcp__reminders__list` before you try again.';
 const TOO_MANY_SET = `Not saved: one reply sets at most ${MOST_SET} reminders. Tell the owner which are set, and ask whether to go on with the rest.`;
@@ -117,12 +118,25 @@ export function createReminderTools({
     });
   }
 
+  async function readDevicesOn(): Promise<number | undefined> {
+    try {
+      return (await devices.settings()).devicesOn;
+    } catch (error) {
+      console.error(`The devices could not be read for a reminder (${errorKind(error)})`);
+      return undefined;
+    }
+  }
+
   async function set({ time, ...others }: z.output<typeof setInput>): Promise<ToolResult> {
     if (setCount >= MOST_SET) return errorResult(TOO_MANY_SET);
     // Counted before the first wait, so several calls at once do not pass the limit.
     setCount += 1;
     // Read first, because a failure after the set would read as if nothing was set.
-    const { devicesOn } = await devices.settings();
+    const devicesOn = await readDevicesOn();
+    if (devicesOn === undefined) {
+      setCount -= 1;
+      return errorResult(DEVICES_NOT_READ);
+    }
     const made = await reminders.makeFor(origin, { ...others, timeOfDay: time });
     if ('refused' in made) {
       setCount -= 1;
