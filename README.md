@@ -1100,6 +1100,47 @@ A device has no tie to the login: it stays on after its login has ended and goes
 | 409 | `Not turned on: this device was turned off.` |
 | 409 | `Not turned on: 10 devices get notifications already. Turn one off first.` |
 
+### Loops
+
+A loop is a task that Gengar repeats by itself: every 15 minutes up to every 12 hours, at a set time of day, week or month, or at a time that each run sets for the next. It has a model, a limit for each month and a last day. No route and no tool makes one yet.
+
+Each go at the task is a run, in a [chat of its own](#the-chat-of-a-run) with a new session. The agent gets the task, the time now, and of the run before its time, its result and the words it said. When that run read code, its words are left out.
+
+#### What a run can reach
+
+| A run can | A run cannot |
+|---|---|
+| look up what Gengar [knows of itself](#knowing-itself) | open a web page, a mailbox or a calendar |
+| search the [memories](#memory) | save, change or delete a memory. It gets no memories by itself either |
+| [read code](#reading-code), where the server has the code helper | set, change or delete a [reminder](#reminders) or a loop |
+| [run commands](#running-commands), where the server has them. The same ones wait for you as in any chat, and once code was read every command does | use the network in a command, or go past a command that waits |
+| end with words for you, at most 200 characters, or with nothing to say | take a message from you |
+
+The server holds these bounds, not the instructions of the agent. A command that waits has no time limit. Until it is allowed or denied, its loop starts no other run, while other loops go on.
+
+#### When a run starts
+
+The server looks for loops whose time has come when it starts and every 15 seconds, also in development mode, where a run gets the fixed sentence as its reply.
+
+- **One at a time:** while a run of any loop is under way, no other starts. Then the loop that has been due for the longest time is first. One that is at its limit or cannot start is passed over and stays due. Chats never wait for a run.
+- **Once after downtime:** a loop whose time passed while the server was off, however often, runs once, and its next time lies after now.
+- **Cut off by a stop of the server:** a run whose reply had begun ends there and is not repeated, since it can have done a part of its task. One that had not begun runs once after the start.
+- **10 minutes:** a reply of a run that takes longer is stopped, and the run counts as failed. After 3 failed runs in a row the loop pauses. A run without the agent's [key](#agent) fails as well, before the model is called.
+- **The last day:** when that day is over in the time zone of the loop, the loop ends. A run that is under way goes to its end, and one whose command waits is closed.
+- **Deleted:** 7 days after its delete a loop is removed with its runs, their chats and the agent's files of them, at most 50 chats every 15 seconds. That cannot be undone.
+
+#### What loops may spend
+
+Three limits hold at once: that of the loop, $5 for each month unless it is set otherwise; that of all loops together, $50; and the [credit](#agent), which they share with the chats. The month of all three is the cycle of the credit. Before each reply of a run the server holds back all that is left under them, and the agent ends the reply when it has spent that. So two runs never spend the same dollar.
+
+A run can still pass its limit by one answer of the model, by the checks of its commands and by their [explanations](#explaining). A reply that ends without a result of the agent, as after a crash, counts with an estimate, at least 1 cent. At a limit no run starts until the next month, or until the limit is raised.
+
+What a run cost still counts in the credit and in the limit for all loops after the run is removed.
+
+#### After a restore
+
+A restore brings back the loops and runs as they stood at the backup. Runs that came later are gone from the list, and what they cost is missing from the limits and the credit, so more can be spent in that month than they say. A loop that was deleted after the backup is there again and goes on, and one that was changed is as it was before. A loop that was due since then runs once. So look through the loops after a restore.
+
 ### Compacting
 
 Compacting replaces what the model holds of a chat with a summary, and deletes nothing here. It is a paid model call that runs as a reply with no message before it: it has events, can be stopped and has a cost. It uses the model and effort of the chat's last reply, because another model would read the whole chat again at full price.

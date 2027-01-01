@@ -1,4 +1,10 @@
 /**
+ * The full names of the tools that only a run of a loop has. They stand here and not with the tools,
+ * which load the Agent SDK.
+ */
+export const LOOP_RUN_TOOL_NAMES = ['mcp__run__finish'];
+
+/**
  * The whole prompt of the agent in a run of a loop. Every run's cache starts with it, so it is the
  * same for all of them and names no loop and no time. What it forbids, the server refuses too.
  */

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createLoopRunTools, LOOP_RUN_TOOL_NAMES } from './loop-run-tools.ts';
+import { LOOP_RUN_TOOL_NAMES } from './loop-run-instructions.ts';
+import { createLoopRunTools } from './loop-run-tools.ts';
 import type { RunFinish } from './model.ts';
 
 const KEPT = 'Kept. The run is over: write nothing more.';

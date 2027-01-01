@@ -12,8 +12,8 @@ import {
 import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createCommandGate } from './command-gate.ts';
-import { LOOP_RUN_INSTRUCTIONS } from './loop-run-instructions.ts';
-import { createLoopRunTools, LOOP_RUN_TOOL_NAMES } from './loop-run-tools.ts';
+import { LOOP_RUN_INSTRUCTIONS, LOOP_RUN_TOOL_NAMES } from './loop-run-instructions.ts';
+import { createLoopRunTools } from './loop-run-tools.ts';
 import { createMemoryParts } from './memory-parts.ts';
 import { createMemorySearchServer, SEARCH_TOOL_NAMES } from './memory-tools.ts';
 import { applyMigrations } from './migrate.ts';

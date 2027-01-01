@@ -8,9 +8,6 @@ import type { LoopRun } from './model.ts';
 import { errorKind } from './replies.ts';
 import { storedWords, whyWrongWords } from './stored-words.ts';
 
-/** The full names of the tools that only a run of a loop has. */
-export const LOOP_RUN_TOOL_NAMES = ['mcp__run__finish'];
-
 const SOONEST_MINUTES = 15;
 const LATEST_MINUTES = 10_080;
 

@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { type CreditSettings, cycleAt } from './credit.ts';
 import { inTransaction } from './database.ts';
 import { type LoopMoney, lockMoney, type Reserve } from './loop-money.ts';
-import { LOOP_RUN_TOOL_NAMES } from './loop-run-tools.ts';
+import { LOOP_RUN_TOOL_NAMES } from './loop-run-instructions.ts';
 import { nextRunAfter } from './loop-when.ts';
 import { type StoredWhen, WHEN_COLUMNS, whenOf } from './loops.ts';
 import { type LoopRun, type ModelChoice, RUN_LIMIT_REACHED, type RunFinish } from './model.ts';

@@ -50,6 +50,7 @@ export function createMemoryParts(pool: Pool, socketPath?: string) {
     memoryReads: createMemoryReads({ pool, search }),
     ownerChanges: createOwnerChanges({ pool, embedder }),
     notes,
+    search,
     fillMissingVectors,
 
     /** Resolves only after the filling that an answer starts, so no request may wait for it. */
