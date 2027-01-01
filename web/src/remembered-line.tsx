@@ -300,7 +300,7 @@ function SavedMemory({ label, text, isInTextColor = false }: SavedMemoryProps) {
 }
 
 /** One sentence in a clip of its own, which nothing in a memory leaves. */
-function Sentence({
+export function Sentence({
   isInTextColor = false,
   children,
 }: {
@@ -316,7 +316,7 @@ function Sentence({
 }
 
 /** The words of the page before a memory. */
-function Label({ isBold = false, children }: { isBold?: boolean; children: string }) {
+export function Label({ isBold = false, children }: { isBold?: boolean; children: string }) {
   const className = 'remembered-line-label';
   return (
     <span className={isBold ? `${className} remembered-line-bold` : className}>{children}</span>

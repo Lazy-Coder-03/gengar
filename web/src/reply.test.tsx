@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, StrictMode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { reminderStep, setAnswer } from './reminder-line-test-answers.ts';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
 
@@ -1082,4 +1083,41 @@ test('a new read of one save draws its line, and not that of another', () => {
   rerender(replyWithMemories(message, { saves: [tea, undone] }));
   expect(shownParts().at(-1)).toBe('Undone: Speaks Welsh');
   expect(withCodes.mock.calls).toEqual([['Speaks Welsh']]);
+});
+
+test('a reminder has a line of its own at the place of its step, with the working line under it', () => {
+  const toolCalls = [step('3', 6), reminderStep('set', setAnswer, { id: '4', textPosition: 6 })];
+  const line = 'Reminder set: Call the electricianFri 1\u00a0Jan 2027, 09:00Show reminder';
+  const { rerender } = render(replyWithMemories(running('First.', toolCalls), {}));
+  expect(shownParts()).toEqual(['First.', 'A command failed', line, 'Working']);
+  rerender(replyWithMemories(reply('First.Then.', { toolCalls }), {}));
+  expect(shownParts()).toEqual(['First.', 'A command failed', line, 'Then.']);
+});
+
+test('while it runs a reminder step is a step line', () => {
+  const changes = { id: '4', textPosition: 6 };
+  const begun = reminderStep('set', setAnswer, { ...changes, status: 'running', result: null });
+  const { rerender } = render(replyWithMemories(running('First.', [begun]), {}));
+  expect(shownParts()).toEqual(['First.', 'Using reminders: set', 'reminders: set']);
+  const cutOff = { ...begun, status: 'interrupted' };
+  rerender(replyWithMemories(reply('First.', { toolCalls: [cutOff] }), {}));
+  expect(shownParts()).toEqual(['First.', 'This was cut off. Check Reminders.']);
+});
+
+test('the links of reminders ask the page to open them', () => {
+  const set = reminderStep('set', setAnswer, { id: '4', textPosition: 6 });
+  const cutOff = reminderStep('delete', {}, { id: '5', status: 'interrupted', result: null });
+  const message = reply('First.', { toolCalls: [set, cutOff] });
+  const onOpenReminders = vi.fn<(reminderId?: string) => void>();
+  render(
+    <Reply
+      message={message}
+      chat={chatWith([message])}
+      onOpenReminders={onOpenReminders}
+      onNewChat={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole('link', { name: 'Show reminder' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Reminders' }));
+  expect(onOpenReminders.mock.calls).toEqual([['7'], []]);
 });

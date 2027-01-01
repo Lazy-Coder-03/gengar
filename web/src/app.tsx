@@ -615,11 +615,17 @@ export function App(props: AppProps) {
     address.openMemories();
   }
 
-  function openReminders() {
-    // As at the memories.
-    isPageLinkPressed.current = remindersPlace?.reminderId !== undefined || !remindersPlace;
+  /** All of them, or the row of one. */
+  function openReminders(reminderId?: string) {
     hideNoticeOfLeftPage();
     settleOnLeavingPage();
+    if (reminderId !== undefined) {
+      // The same arrival as by a tap on its notification, which gives the focus to the row.
+      address.openTapped(`/reminders/${reminderId}`);
+      return;
+    }
+    // As at the memories.
+    isPageLinkPressed.current = remindersPlace?.reminderId !== undefined || !remindersPlace;
     address.openReminders();
   }
 
@@ -1073,6 +1079,7 @@ export function App(props: AppProps) {
             chat={replyChat}
             explanations={stepExplaining}
             memories={memories}
+            onOpenReminders={openReminders}
             onNewChat={startNewChat}
             onEditAgain={isLast && chat.canEditAgain ? editAgain : undefined}
           />

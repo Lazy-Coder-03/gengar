@@ -27,6 +27,7 @@ import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
 import { createPushApiFake, PUBLIC_KEY } from './push-api-fake.ts';
 import { installPushBrowser, removePushBrowser } from './push-device-fake.ts';
+import { reminderStep, setAnswer } from './reminder-line-test-answers.ts';
 import {
   createRemindersApiFake,
   electrician,
@@ -12835,5 +12836,39 @@ describe('the reminders', () => {
       await tap(data);
       expect(document.location.pathname).toBe('/chats/1');
     });
+  });
+
+  test.each([
+    ['one', 'Show reminder', '7', '/reminders/7'],
+    ['all', 'Reminders', undefined, '/reminders'],
+  ])('a link of a line in the chat opens %s without loading anew', async (_, name, id, address) => {
+    const changes = id ? {} : { status: 'interrupted', result: null };
+    const toolCalls = [reminderStep('set', setAnswer, { textPosition: 4, ...changes })];
+    api.readChat.mockResolvedValue(ok([message('assistant', 'Yes.', { toolCalls })]));
+    await openPage('/chats/1');
+    const readsBefore = api.readChat.mock.calls.length;
+    fireEvent.change(field(), { target: { value: 'And in winter?' } });
+    remindersApi.readReminders.mockResolvedValue(remindersList([{ ...electrician, id: '7' }]));
+    await press(within(messageList()).getByRole('link', { name }));
+    expect(document.location.pathname).toBe(address);
+    const row = within(region()).getByText('Call the electrician').closest('li');
+    expect(document.activeElement).toBe(id ? row : region());
+    await press(backToChat());
+    expect(field().value).toBe('And in winter?');
+    expect(api.readChat).toHaveBeenCalledTimes(readsBefore);
+  });
+
+  test('a link of a line takes the notice of an ended login away, as any step to a page', async () => {
+    const toolCalls = [reminderStep('set', setAnswer, { textPosition: 4 })];
+    api.readChat.mockResolvedValue(ok([message('assistant', 'Yes.', { toolCalls })]));
+    remindersApi.readReminders.mockResolvedValue(loginEnded);
+    const before = await openPage('/chats/1');
+    before.unmount();
+    await openPage('/chats/1');
+    expect(loginNotice()).not.toBeNull();
+    remindersApi.readReminders.mockResolvedValue(remindersList([]));
+    await press(within(messageList()).getByRole('link', { name: 'Show reminder' }));
+    await press(backToChat());
+    expect(loginNotice()).toBeNull();
   });
 });
