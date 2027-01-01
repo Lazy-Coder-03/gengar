@@ -459,6 +459,7 @@ databaseTest(
             '0019_first_meeting.sql',
             '0020_point_of_a_save.sql',
             '0021_reminders.sql',
+            '0022_loops.sql',
           ]);
           await insertTestMemory(owner);
         } finally {

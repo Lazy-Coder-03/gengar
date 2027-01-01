@@ -1,13 +1,12 @@
 import type { Pool, PoolClient } from 'pg';
-import { replaceUnseen } from './code-texts.ts';
 import { inTransaction } from './database.ts';
 import type { Origin } from './memory.ts';
 import { holdsOtherText, lockSourcesAndReply } from './memory-origin.ts';
 import { clockAt, firstTimeAfter, instantOf, type ReminderRule } from './reminder-calendar.ts';
 import { repeatInWords, timeInWords } from './reminder-words.ts';
+import { storedWords, whyWrongWords } from './stored-words.ts';
 
 export const TIME_ZONE = 'Asia/Kolkata';
-const WORDS_LIMIT = 200;
 const NOT_ENDED_LIMIT = 200;
 const LISTED_LIMIT = 500;
 const TOOL_LISTED_LIMIT = 50;
@@ -15,21 +14,10 @@ const MINUTE_MILLISECONDS = 60_000;
 /** The key of the lock that a make and a change hold, so two at once never pass the limit. */
 const COUNT_LOCK = 4311;
 
-const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
-// They turn the order of the letters after them, so the owner would read other words.
-const TURNS_TEXT = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
-// Nobody sees them, and a model reads them. Some flags hold them too, and are refused with them.
-const TAG = /[\u{E0000}-\u{E007F}]/u;
-// Assigned to nothing, private, or drawn as nothing.
-const WITHOUT_SIGN = /[\uFFFC\p{Co}\p{Cn}]/u;
-// Bengali keyboards end a word such as বাহ্ with U+200C, and nothing shows it there. U+200D can change
-// how the last letter is drawn, as in Malayalam, and the word stays readable without it. The joiner
-// after an emoji or its form selector belongs to the emoji, also where that is a letter, such as ℹ.
-const JOINER_AFTER_WORD =
-  /(?<=[[\p{L}\p{M}]--[\p{DI}\p{ExtPict}]])[\u200c\u200d](?![\p{L}\p{M}])/gv;
 /** The form of a day, whether or not it exists. */
 export const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** As `09:00`. */
+export const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const REPEATS = [
   'none',
   'day',
@@ -525,32 +513,6 @@ function whyWrong(wish: ReminderWish): string | undefined {
   return whyWrongWords(wish.words) ?? whyWrongRule(wish);
 }
 
-/** The words as they are checked and kept. */
-function storedWords(words: string): string {
-  return words.replace(JOINER_AFTER_WORD, '').trim();
-}
-
-function whyWrongWords(words: string): string | undefined {
-  const stored = storedWords(words);
-  if (stored === '') return 'Not saved: the reminder has no words.';
-  // Counted as the database counts them, where an emoji is one and not two.
-  if ([...stored].length > WORDS_LIMIT) {
-    return `Not saved: the words are longer than ${WORDS_LIMIT} characters. Shorten them.`;
-  }
-  if (NOT_ONE_LINE.test(stored)) {
-    return 'Not saved: the words hold a line break or a control character. Write them in one line.';
-  }
-  if (TURNS_TEXT.test(stored)) {
-    return 'Not saved: the words hold a hidden character that turns the direction of text. Leave it out.';
-  }
-  if (TAG.test(stored)) return 'Not saved: the words hold a hidden tag character. Leave it out.';
-  // The joiners of a word and of an emoji stay.
-  if (WITHOUT_SIGN.test(stored) || replaceUnseen(stored, () => '') !== stored) {
-    return 'Not saved: the words hold a hidden character that shows nothing. Leave it out.';
-  }
-  return undefined;
-}
-
 function whyWrongRule({ day, timeOfDay, repeat, weekDays }: ReminderWish): string | undefined {
   if (!isRealDay(day)) return 'Not saved: this day does not exist.';
   if (!TIME_OF_DAY.test(timeOfDay)) {
@@ -569,7 +531,8 @@ function whyWrongRule({ day, timeOfDay, repeat, weekDays }: ReminderWish): strin
   return undefined;
 }
 
-function isRealDay(day: string): boolean {
+/** Whether the calendar has this day, written as `2027-01-31`. */
+export function isRealDay(day: string): boolean {
   // The calendar of the database has no year 0.
   if (!DAY.test(day) || day.startsWith('0000')) return false;
   const date = new Date(`${day}T00:00:00Z`);
