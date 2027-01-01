@@ -9,6 +9,9 @@ import { isRealDay } from './memory-save.ts';
 import { cleanMemoryText } from './memory-words.ts';
 import { errorKind } from './replies.ts';
 
+/** The full name of the one tool of the server with the search alone. */
+export const SEARCH_TOOL_NAMES = ['mcp__memory__search'];
+
 const RESULT_CHARACTERS = 6_000;
 const QUERY_CHARACTERS = 300;
 const SUBJECT_CHARACTERS = 60;
@@ -169,6 +172,23 @@ export function createMemoryTools({
       strictTool('remember', REMEMBER_DESCRIPTION, rememberInput, remember),
       createSearchTool({ search, notes, origin, idUse: '`replaces` and `links` of `remember`' }),
     ],
+  });
+}
+
+/** The memory of a reply that may look things up and save nothing. */
+export function createMemorySearchServer({
+  search,
+  notes,
+  origin,
+}: {
+  search: Pick<MemorySearch, 'search'>;
+  notes: Pick<MemoryNotes, 'given'>;
+  origin: Origin;
+}): McpSdkServerConfigWithInstance {
+  return createSdkMcpServer({
+    name: 'memory',
+    alwaysLoad: true,
+    tools: [createSearchTool({ search, notes, origin, idUse: 'telling memories apart' })],
   });
 }
 
