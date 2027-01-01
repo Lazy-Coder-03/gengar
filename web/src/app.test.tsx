@@ -12468,11 +12468,17 @@ describe('the reminders', () => {
     expect(column().getAllByRole('link', { current: 'page' })).toEqual([link()]);
   });
 
-  test('the device that gets notifications is sent again from a chat', async () => {
+  test('the device is sent from a chat, and turned off at the foot of the reminders', async () => {
     installPushBrowser({ permission: 'granted' }).subscribe(PUBLIC_KEY);
     try {
+      remindersApi.readReminders.mockResolvedValue(remindersList([electrician]));
       await openPage('/chats/1');
       expect(pushApi.turnOnDevice).toHaveBeenCalledOnce();
+      await press(link());
+      await waitForButton();
+      await press(within(region()).getByRole('button', { name: 'Turn off' }));
+      expect(within(region()).getByText('This device gets no notifications.')).toBeDefined();
+      expect(pushApi.turnOffDevice).toHaveBeenCalledOnce();
     } finally {
       removePushBrowser();
     }

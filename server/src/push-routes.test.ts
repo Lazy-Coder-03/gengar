@@ -193,8 +193,13 @@ databaseTest('the other bodies of the push routes', async () => {
   ];
   for (const wrong of wrongEndpoints) {
     expect(await ask('DELETE', '/device', wrong)).toEqual(refusal(400, NOT_AN_ENDPOINT));
+  }
+  // Without an address it turns off all, and a wrong one must not.
+  await ask('PUT', '/device', newDevice(`${SERVICE}/phone`));
+  for (const wrong of [undefined, [], ...wrongEndpoints.slice(2), { endpoint: null }, { b: 1 }]) {
     expect(await ask('POST', '/others-off', wrong)).toEqual(refusal(400, NOT_AN_ENDPOINT));
   }
+  expect(await settings()).toMatchObject({ devicesOn: 1 });
   for (const wrong of [undefined, {}, { hideWords: 'yes' }, { hideWords: true, b: 1 }]) {
     expect(await ask('PUT', '/hide-words', wrong)).toEqual(refusal(400, NOT_A_CHOICE));
   }
@@ -229,6 +234,21 @@ databaseTest('the others off', async () => {
   expect(await ask('POST', '/others-off', { endpoint })).toEqual(NO_CONTENT);
   expect((await readRows()).map((row) => row.stopped_at)).toEqual([null, NOW, earlier]);
   expect(await settings()).toMatchObject({ devicesOn: 1 });
+});
+
+databaseTest('all off, from a browser that is no device', async () => {
+  const devices = ['phone', 'laptop', 'tablet'].map((name) => newDevice(`${SERVICE}/${name}`));
+  for (const device of devices) await ask('PUT', '/device', device);
+  const earlier = new Date(NOW.getTime() - 60_000);
+  await pool.query('update push_devices set stopped_at = $1 where endpoint = $2', [
+    earlier,
+    `${SERVICE}/tablet`,
+  ]);
+  expect(await ask('POST', '/others-off', {})).toEqual(NO_CONTENT);
+  expect((await readRows()).map((row) => row.stopped_at)).toEqual([NOW, NOW, earlier]);
+  expect(await settings()).toMatchObject({ devicesOn: 0 });
+  // None turns itself on again at its next visit.
+  expect(await ask('PUT', '/device', devices[0])).toEqual(refusal(409, STOPPED));
 });
 
 databaseTest('an eleventh device is refused until one is off', async () => {

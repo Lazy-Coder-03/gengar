@@ -21,7 +21,9 @@ async function look() {
 test('the device is sent at the start and at each look, and a stopped one no more', async () => {
   const browser = installPushBrowser({ permission: 'granted' });
   browser.subscribe(PUBLIC_KEY);
-  await act(async () => void renderHook(() => usePush(api), { wrapper: StrictMode }));
+  await act(
+    async () => void renderHook(() => usePush(api, undefined, () => {}), { wrapper: StrictMode }),
+  );
   expect(api.turnOnDevice).toHaveBeenCalledOnce();
   await look();
   expect(api.turnOnDevice).toHaveBeenCalledTimes(2);
@@ -38,7 +40,7 @@ test('looks that come while one is on its way wait for it, and are one', async (
   installPushBrowser({ permission: 'granted' }).subscribe(PUBLIC_KEY);
   const { promise, resolve } = Promise.withResolvers<typeof saved>();
   api.turnOnDevice.mockReturnValueOnce(promise);
-  await act(async () => void renderHook(() => usePush(api)));
+  await act(async () => void renderHook(() => usePush(api, undefined, () => {})));
   await look();
   await look();
   expect(api.turnOnDevice).toHaveBeenCalledOnce();

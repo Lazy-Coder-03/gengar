@@ -1,24 +1,178 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RemindersPlace } from './chat-address.ts';
 import { useReadAtEachLook } from './loaded-chats.ts';
-import type { PushApi } from './push-api.ts';
-import { keepPushDevice } from './push-device.ts';
+import type { PushApi, PushSettings } from './push-api.ts';
+import {
+  type DeviceState,
+  deviceState,
+  keepPushDevice,
+  NOT_SAVED,
+  turnOffPush,
+  turnOffPushOfAll,
+  turnOffPushOfOthers,
+  turnOnPush,
+} from './push-device.ts';
+import type { Answer } from './types.ts';
 
-/** Sends this device to the server again as the app starts and at each look. */
-export function usePush(api: PushApi) {
-  // A look can end a subscription and make a new one, so they go one after the other.
-  const lastInTurn = useRef<Promise<unknown>>(Promise.resolve());
+type PushKnown = {
+  device?: DeviceState; // until the browser has said it
+  settings?: PushSettings; // stay when a later read fails
+};
+
+export type PushPress = 'device' | 'others' | 'hide-words';
+
+/** What came of a press. */
+type Outcome = { device?: DeviceState; problem?: string };
+
+export type Push = PushKnown & {
+  waitsFor?: PushPress; // stays over a visit to another page
+  // None for a press that did not count, as another waited.
+  turnOn(): Promise<Outcome | undefined>;
+  turnOff(): Promise<Outcome | undefined>;
+  turnOffOthers(): Promise<Outcome | undefined>;
+  setHideWords(hideWords: boolean): Promise<Outcome | undefined>;
+};
+
+/**
+ * How notifications stand on this device and at the server. The app sends its device again as it
+ * starts and at each look. The settings are read at the start, so that the page of the reminders has
+ * them in its first frame, and then only for that page, at `place`.
+ */
+export function usePush(
+  api: PushApi,
+  place: RemindersPlace | undefined,
+  onLoginEnded: () => void,
+): Push {
+  const [known, setKnown] = useState<PushKnown>({});
+  const [waitsFor, setWaitsFor] = useState<PushPress>();
+  const isPressWaiting = useRef(false); // at once, where the state above is drawn later
   const isLookWaiting = useRef(false);
+  const isStarted = useRef(false);
+  // A look can end a subscription that a press has just made, so they go one after the other.
+  const lastInTurn = useRef<Promise<unknown>>(Promise.resolve());
+  const isPageShown = useRef(false);
+  const loginEndedRef = useRef(onLoginEnded);
+  useEffect(() => {
+    isPageShown.current = place !== undefined;
+    loginEndedRef.current = onLoginEnded;
+  });
+
+  const inTurn = useCallback(<Value>(work: () => Promise<Value>): Promise<Value> => {
+    const done = lastInTurn.current.then(work);
+    lastInTurn.current = done;
+    return done;
+  }, []);
+
+  const learn = useCallback((news: PushKnown) => {
+    setKnown((before) => ({ ...before, ...news }));
+  }, []);
 
   const look = useCallback(() => {
     // One that has not begun yet sees all that this one would.
     if (isLookWaiting.current) return;
     isLookWaiting.current = true;
-    lastInTurn.current = lastInTurn.current.then(() => {
+    void inTurn(async () => {
       isLookWaiting.current = false;
-      return keepPushDevice(api);
+      let atStart: Answer<PushSettings> | undefined;
+      if (!isStarted.current) {
+        isStarted.current = true;
+        atStart = await api.readPush();
+        if (atStart.ok) learn({ settings: atStart.value });
+      }
+      const device = await keepPushDevice(api, atStart);
+      if (!isPageShown.current) {
+        learn({ device });
+        return;
+      }
+      const answer = await api.readPush();
+      // Together, since the count of the others depends on both.
+      learn(answer.ok ? { device, settings: answer.value } : { device });
+      if (!answer.ok && answer.failure.kind === 'login-ended') loginEndedRef.current();
     });
-  }, [api]);
+  }, [api, inTurn, learn]);
 
-  useEffect(look, [look]);
+  useEffect(() => {
+    // The browser answers at once, and the server maybe never.
+    void deviceState().then((device) => learn({ device }));
+    look();
+  }, [look, learn]);
   useReadAtEachLook(look);
+  useEffect(() => {
+    if (place) look();
+  }, [place, look]);
+
+  /** `news` is what holds when `work` gives neither a problem nor another state of the device. */
+  async function press(
+    name: PushPress,
+    work: () => Promise<Outcome>,
+    news: (before: PushKnown) => PushKnown,
+  ): Promise<Outcome | undefined> {
+    if (isPressWaiting.current) return undefined;
+    isPressWaiting.current = true;
+    setWaitsFor(name);
+    const { device, problem } = await inTurn(work);
+    isPressWaiting.current = false;
+    setWaitsFor(undefined);
+    if (device) setKnown((before) => withDevice(before, device));
+    else if (problem === undefined) setKnown(news);
+    // Finds out the rest, such as how many devices are on or that the login has ended.
+    look();
+    return { device, problem };
+  }
+
+  function pressDevice(wished: 'on' | 'off', work: () => Promise<string | undefined>) {
+    return press(
+      'device',
+      async () => {
+        const problem = await work();
+        return problem === undefined ? { device: wished } : { problem };
+      },
+      (before) => before,
+    );
+  }
+
+  return {
+    ...known,
+    waitsFor,
+    async turnOn() {
+      // Within the press, since some browsers ask only there. The owner can leave it unanswered, so
+      // until then nothing waits.
+      if ((await Notification.requestPermission()) === 'granted') {
+        return pressDevice('on', () => turnOnPush(api));
+      }
+      const device = await deviceState();
+      learn({ device });
+      return { device };
+    },
+    turnOff: () => pressDevice('off', () => turnOffPush(api)),
+    turnOffOthers: () =>
+      known.device === 'on'
+        ? press(
+            'others',
+            () => turnOffPushOfOthers(api),
+            (before) => withSettings(before, { devicesOn: 1 }),
+          )
+        : press(
+            'others',
+            () => turnOffPushOfAll(api),
+            (before) => withSettings(before, { devicesOn: 0 }),
+          ),
+    setHideWords: (hideWords) =>
+      press(
+        'hide-words',
+        async () => ((await api.setHideWords(hideWords)).ok ? {} : { problem: NOT_SAVED }),
+        (before) => withSettings(before, { hideWords }),
+      ),
+  };
+}
+
+/** What holds after a press, until the next read. */
+function withSettings(known: PushKnown, changes: Partial<PushSettings>): PushKnown {
+  return { ...known, settings: known.settings && { ...known.settings, ...changes } };
+}
+
+/** The count of the devices has this one too. */
+function withDevice(known: PushKnown, device: DeviceState): PushKnown {
+  const devicesOn = (known.settings?.devicesOn ?? 0) + (device === 'on' ? 1 : -1);
+  return { ...withSettings(known, { devicesOn: Math.max(devicesOn, 0) }), device };
 }

@@ -1,0 +1,31 @@
+.reminder-notifications-words {
+  margin: 0 0 var(--space-8);
+}
+
+/* A sentence without a button under it. */
+.reminder-notifications-words:last-child {
+  margin-bottom: 0;
+}
+
+.reminder-notifications-choice {
+  margin-top: 0;
+}
+
+/* The word at rest keeps its room in height too, where it takes more lines than Saving. */
+.reminder-notifications .reminder-row-act {
+  display: inline-grid;
+  align-content: center;
+  justify-items: center;
+  /* Room for the ring at the edge of the view. */
+  scroll-margin-block: var(--space-8);
+}
+
+.reminder-notifications .reminder-row-act > span,
+.reminder-notifications .reminder-row-act::before,
+.reminder-notifications .reminder-row-act::after {
+  grid-area: 1 / 1;
+}
+
+.reminder-notifications .reminder-row-act::after {
+  height: auto;
+}

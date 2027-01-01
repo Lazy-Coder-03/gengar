@@ -25,6 +25,10 @@ const endpointSchema = {
   properties: { endpoint: { type: 'string', pattern: '^[^\\u0000]*$' } },
 };
 
+// A browser that gets no notifications has no address. One that is given must be one all the same, so
+// that a mistake never turns off the device that asks.
+const othersSchema = { ...endpointSchema, required: [] };
+
 const hideWordsSchema = {
   type: 'object',
   required: ['hideWords'],
@@ -69,11 +73,13 @@ export function addPushRoutes(routes: FastifyInstance, devices: PushDevices) {
     },
   );
 
-  routes.post<{ Body: { endpoint: string } }>(
+  routes.post<{ Body: { endpoint?: string } }>(
     '/api/push/others-off',
-    { schema: { body: endpointSchema }, errorHandler: refuseBody(NOT_AN_ENDPOINT) },
+    { schema: { body: othersSchema }, errorHandler: refuseBody(NOT_AN_ENDPOINT) },
     async (request, reply) => {
-      await devices.turnOffOthers(request.body.endpoint);
+      const { endpoint } = request.body;
+      if (endpoint === undefined) await devices.turnOffAll();
+      else await devices.turnOffOthers(endpoint);
       return reply.code(204).send();
     },
   );

@@ -17,6 +17,8 @@ export type PushApi = {
   turnOffDevice(endpoint: string): Promise<Answer<undefined>>;
   /** Every device but this one. */
   turnOffOthers(endpoint: string): Promise<Answer<undefined>>;
+  /** For a browser that gets none itself, and so has no address to keep. */
+  turnOffAll(): Promise<Answer<undefined>>;
   setHideWords(hideWords: boolean): Promise<Answer<undefined>>;
 };
 
@@ -26,6 +28,7 @@ export function createPushApi(): PushApi {
     turnOnDevice: (device) => ask('PUT', '/api/push/device', expectNoBody, device),
     turnOffDevice: (endpoint) => ask('DELETE', '/api/push/device', expectNoBody, { endpoint }),
     turnOffOthers: (endpoint) => ask('POST', '/api/push/others-off', expectNoBody, { endpoint }),
+    turnOffAll: () => ask('POST', '/api/push/others-off', expectNoBody, {}),
     setHideWords: (hideWords) => ask('PUT', '/api/push/hide-words', expectNoBody, { hideWords }),
   };
 }

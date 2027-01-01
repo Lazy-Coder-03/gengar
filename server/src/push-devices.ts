@@ -22,6 +22,7 @@ export type PushDevices = {
   turnOff(endpoint: string): Promise<void>;
   /** The others stay off until each is turned on again as a new device. */
   turnOffOthers(endpoint: string): Promise<void>;
+  turnOffAll(): Promise<void>;
   setHideWords(hideWords: boolean): Promise<void>;
   listOn(): Promise<PushDevice[]>;
   /** For one that takes no more messages at this address. */
@@ -105,6 +106,10 @@ export function createPushDevices({
         'update push_devices set stopped_at = $2 where endpoint <> $1 and stopped_at is null',
         [endpoint, now()],
       );
+    },
+
+    async turnOffAll() {
+      await pool.query('update push_devices set stopped_at = $1 where stopped_at is null', [now()]);
     },
 
     async setHideWords(hideWords) {

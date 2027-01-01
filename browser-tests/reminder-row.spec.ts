@@ -161,7 +161,7 @@ for (const { width, height, textSize } of WIDTHS) {
 
     const column = await placeOf(due);
     expect(await region(page).evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
-    const buttons = await region(page).locator('.reminder-row-acts button').all();
+    const buttons = await region(page).locator('li .reminder-row-acts button').all();
     expect(buttons).toHaveLength(10);
     let bottomBefore = 0;
     for (const button of buttons) {

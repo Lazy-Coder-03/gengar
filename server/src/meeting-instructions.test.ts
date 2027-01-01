@@ -36,7 +36,10 @@ test.each([
   ],
   ['what saves', /Only the button under the list saves.*also after a `yes`/s],
   ['a wish about doing things alone', /commands still ask as before/],
-  ['notifying', /cannot notify anybody yet.*keep the wish/s],
+  [
+    'notifying',
+    /Nothing about notifying is set in this chat: keep the wish as a point for later\./,
+  ],
   ['the pin', /never remember\b.*`suggestPin`/s],
   [
     'what comes from the server',

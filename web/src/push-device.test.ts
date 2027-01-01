@@ -6,6 +6,7 @@ import {
   keepPushDevice,
   registerWorker,
   turnOffPush,
+  turnOffPushOfAll,
   turnOffPushOfOthers,
   turnOnPush,
 } from './push-device.ts';
@@ -16,6 +17,8 @@ const FULL = refusedDevice(
   'Not turned on: 10 devices get notifications already. Turn one off first.',
 );
 const NOT_SAVED = 'Not saved. Try again.';
+const NOT_REACHED =
+  'This browser did not reach its push service. Try again, or use another browser.';
 const OTHER_KEY = PUBLIC_KEY.replace('BAEC', 'BAED');
 const first = { endpoint: 'https://push.example/1', keys: { p256dh: 'key-1', auth: 'auth-1' } };
 const second = { endpoint: 'https://push.example/2', keys: { p256dh: 'key-2', auth: 'auth-2' } };
@@ -272,21 +275,32 @@ describe('turning on', () => {
     expect(browser.subscription()).toBeNull();
   });
 
-  test.each<[string, (browser: ReturnType<typeof installPushBrowser>) => void]>([
-    ['no answer to the device', () => api.turnOnDevice.mockResolvedValue(noConnection)],
-    ['no settings', () => api.readPush.mockResolvedValue(noConnection)],
+  test.each<[string, string, (browser: ReturnType<typeof installPushBrowser>) => void]>([
+    ['no answer to the device', NOT_SAVED, () => api.turnOnDevice.mockResolvedValue(noConnection)],
+    ['no settings', NOT_SAVED, () => api.readPush.mockResolvedValue(noConnection)],
     [
       'no worker',
+      NOT_SAVED,
       ({ serviceWorker }) => serviceWorker.register.mockRejectedValue(new TypeError('no file')),
     ],
     [
       'no push service',
+      NOT_REACHED,
       ({ pushManager }) => pushManager.subscribe.mockRejectedValue(new DOMException('no service')),
     ],
-  ])('%s leaves the device off', async (_name, fail) => {
+  ])('%s leaves the device off', async (_name, sentence, fail) => {
     const browser = installPushBrowser({ permission: 'granted' });
     fail(browser);
-    expect(await turnOnPush(api)).toBe(NOT_SAVED);
+    expect(await turnOnPush(api)).toBe(sentence);
+    expect(browser.subscription()).toBeNull();
+  });
+
+  test('no push service for the new one of a stopped device leaves it off', async () => {
+    const browser = installPushBrowser({ permission: 'granted' });
+    browser.subscribe(PUBLIC_KEY);
+    api.turnOnDevice.mockResolvedValue(STOPPED);
+    browser.pushManager.subscribe.mockRejectedValue(new DOMException('no service'));
+    expect(await turnOnPush(api)).toBe(NOT_REACHED);
     expect(browser.subscription()).toBeNull();
   });
 });
@@ -319,15 +333,42 @@ test('an error of the browser is not taken for a device that is off', async () =
   expect(api.turnOffDevice).not.toHaveBeenCalled();
 });
 
-test('the others are turned off by the address of this device', async () => {
+test('the others are turned off by the address of this device, once it is sent again', async () => {
   const browser = installPushBrowser({ permission: 'granted' });
-  expect(await turnOffPushOfOthers(api)).toBe(NOT_SAVED);
+  expect(await turnOffPushOfOthers(api)).toEqual({ problem: NOT_SAVED });
   expect(api.turnOffOthers).not.toHaveBeenCalled();
   browser.subscribe(PUBLIC_KEY);
-  expect(await turnOffPushOfOthers(api)).toBeUndefined();
+  expect(await turnOffPushOfOthers(api)).toEqual({ problem: undefined });
+  expect(api.turnOnDevice.mock.calls).toEqual([[first]]);
   expect(api.turnOffOthers).toHaveBeenCalledExactlyOnceWith(first.endpoint);
   api.turnOffOthers.mockResolvedValue(noConnection);
-  expect(await turnOffPushOfOthers(api)).toBe(NOT_SAVED);
+  expect(await turnOffPushOfOthers(api)).toEqual({ problem: NOT_SAVED });
+});
+
+test('all are turned off from a browser that gets none', async () => {
+  installPushBrowser();
+  expect(await turnOffPushOfAll(api)).toEqual({ problem: undefined });
+  expect(api.turnOffAll).toHaveBeenCalledOnce();
+  api.turnOffAll.mockResolvedValue(noConnection);
+  expect(await turnOffPushOfAll(api)).toEqual({ problem: NOT_SAVED });
+});
+
+test('a device that another page turned on meanwhile does not turn itself off', async () => {
+  installPushBrowser({ permission: 'granted' }).subscribe(PUBLIC_KEY);
+  expect(await turnOffPushOfAll(api)).toEqual({ device: 'on' });
+  expect(api.turnOffAll).not.toHaveBeenCalled();
+});
+
+test('a device that was turned off meanwhile turns no other off', async () => {
+  const browser = installPushBrowser({ permission: 'granted' });
+  browser.subscribe(PUBLIC_KEY);
+  // Without an answer it is not known whether it is still on.
+  api.turnOnDevice.mockResolvedValueOnce(noConnection);
+  expect(await turnOffPushOfOthers(api)).toEqual({ problem: NOT_SAVED });
+  api.turnOnDevice.mockResolvedValueOnce(STOPPED);
+  expect(await turnOffPushOfOthers(api)).toEqual({ device: 'off' });
+  expect(api.turnOffOthers).not.toHaveBeenCalled();
+  expect(browser.subscription()).toBeNull();
 });
 
 describe('a browser that does not answer', () => {
@@ -357,11 +398,31 @@ describe('a browser that does not answer', () => {
 
   test('a subscription that comes too late is ended', async () => {
     const { browser, answer } = slowBrowser();
-    expect(await afterWait(turnOnPush(api))).toBe(NOT_SAVED);
+    expect(await afterWait(turnOnPush(api))).toBe(NOT_REACHED);
     expect(api.turnOnDevice).not.toHaveBeenCalled();
     answer(browser.subscribe(PUBLIC_KEY));
     await vi.advanceTimersByTimeAsync(0);
     expect(browser.subscription()).toBeNull();
+  });
+
+  test.each([
+    ['the first', [0]],
+    ['the second', [1]],
+    ['the first and then the second', [0, 1]],
+    ['the second and then the first', [1, 0]],
+  ])('after two tries in vain, a late answer to %s is ended', async (_name, order) => {
+    const { browser, answer } = slowBrowser();
+    const second = Promise.withResolvers<PushSubscription>();
+    browser.pushManager.subscribe.mockReturnValueOnce(second.promise);
+    const answers = [answer, second.resolve];
+    await afterWait(turnOnPush(api));
+    await afterWait(turnOnPush(api));
+    for (const index of order) {
+      answers[index]?.(browser.subscribe(PUBLIC_KEY));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(browser.subscription()).toBeNull();
+    }
+    expect(await keepPushDevice(api)).toBe('off');
   });
 
   test('a late one that a later try uses stays', async () => {
@@ -414,7 +475,7 @@ describe('a browser that does not answer', () => {
   test('a worker that is never ready, or never registered, turns nothing on', async () => {
     const browser = installPushBrowser({ permission: 'granted' });
     browser.serviceWorker.ready = never;
-    expect(await afterWait(turnOnPush(api))).toBe(NOT_SAVED);
+    expect(await afterWait(turnOnPush(api))).toBe(NOT_REACHED);
     browser.serviceWorker.register.mockReturnValue(never);
     expect(await afterWait(turnOnPush(api))).toBe(NOT_SAVED);
   });

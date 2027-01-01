@@ -1,4 +1,4 @@
-import type { PushApi, SentDevice } from './push-api.ts';
+import type { PushApi, PushSettings, SentDevice } from './push-api.ts';
 import { isSurelyNotSaved } from './reminder-row-presses.ts';
 import type { Answer } from './types.ts';
 
@@ -6,6 +6,8 @@ import type { Answer } from './types.ts';
 export type DeviceState = 'on' | 'off' | 'blocked' | 'not-supported' | 'not-on-home-screen';
 
 export const NOT_SAVED = 'Not saved. Try again.';
+const NOT_REACHED =
+  'This browser did not reach its push service. Try again, or use another browser.';
 
 // As long as a request to the server. A browser that does not reach its push service can wait for
 // ever, and so does one whose worker never starts.
@@ -39,12 +41,15 @@ export async function deviceState(): Promise<DeviceState> {
 /**
  * Gives the server the subscription of this device again, since the server can have lost it. A device
  * that was turned off from another one lets go of it, and stays off. Where the server has another key
- * by now, a new one takes its place.
+ * by now, a new one takes its place. `known` is what the server has just said, if it was asked.
  */
-export async function keepPushDevice(api: PushApi): Promise<DeviceState> {
+export async function keepPushDevice(
+  api: PushApi,
+  known?: Answer<PushSettings>,
+): Promise<DeviceState> {
   const state = await deviceState();
   if (state !== 'on') return state;
-  const settings = await api.readPush();
+  const settings = known ?? (await api.readPush());
   // It goes at the next look.
   if (!settings.ok) return 'on';
   const { publicKey } = settings.value;
@@ -79,13 +84,13 @@ export async function turnOnPush(api: PushApi): Promise<string | undefined> {
     subscription = undefined;
   }
   subscription ??= await subscribe(publicKey);
-  if (!subscription) return NOT_SAVED;
+  if (!subscription) return NOT_REACHED;
   let answer = await api.turnOnDevice(sentDevice(subscription));
   if (isRefusedDevice(answer)) {
     // The server takes one that was turned off only as a new device.
     await letGo(subscription);
     subscription = await subscribe(publicKey);
-    if (!subscription) return NOT_SAVED;
+    if (!subscription) return NOT_REACHED;
     answer = await api.turnOnDevice(sentDevice(subscription));
   }
   if (answer.ok) return undefined;
@@ -110,12 +115,33 @@ export async function turnOffPush(api: PushApi): Promise<string | undefined> {
   return (await letGo(subscription)) ? undefined : NOT_SAVED;
 }
 
-/** Gives why it failed. */
-export async function turnOffPushOfOthers(api: PushApi): Promise<string | undefined> {
+/**
+ * Gives why it failed, or that this device is off itself. It is sent again first: one that was turned
+ * off meanwhile would turn off the one that is on, and none would be left.
+ */
+export async function turnOffPushOfOthers(
+  api: PushApi,
+): Promise<{ problem?: string } | { device: 'off' }> {
   const subscription = await subscriptionNow();
-  if (!subscription) return NOT_SAVED;
+  if (!subscription) return { problem: NOT_SAVED };
+  const kept = await api.turnOnDevice(sentDevice(subscription));
+  if (isRefusedDevice(kept)) {
+    await letGo(subscription);
+    return { device: 'off' };
+  }
+  if (!kept.ok) return { problem: NOT_SAVED };
   const answer = await api.turnOffOthers(subscription.endpoint);
-  return answer.ok ? undefined : NOT_SAVED;
+  return { problem: answer.ok ? undefined : NOT_SAVED };
+}
+
+/** For a browser that gets none. Gives why it failed, or that this device is on meanwhile. */
+export async function turnOffPushOfAll(
+  api: PushApi,
+): Promise<{ problem?: string } | { device: 'on' }> {
+  // Another page can have turned it on, and the owner has not seen that.
+  if ((await deviceState()) === 'on') return { device: 'on' };
+  const answer = await api.turnOffAll();
+  return { problem: answer.ok ? undefined : NOT_SAVED };
 }
 
 async function readSubscription(): Promise<PushSubscription | undefined> {
@@ -139,13 +165,11 @@ function isMadeWith(subscription: PushSubscription, publicKey: string): boolean 
   return !key || inBase64Url(key) === publicKey;
 }
 
-let lastTry = 0; // to subscribe
-let isWanted = false; // whether that is the last thing asked, and not the end of a subscription
+// Whether a subscription is the last thing asked, and neither its end nor a try that came to nothing.
+let isWanted = false;
 
 async function subscribe(publicKey: string): Promise<PushSubscription | undefined> {
-  lastTry += 1;
   isWanted = true;
-  const thisTry = lastTry;
   let coming: Promise<PushSubscription> | undefined;
   try {
     // Only an active worker can have one.
@@ -155,9 +179,10 @@ async function subscribe(publicKey: string): Promise<PushSubscription | undefine
   } catch {
     // The browser has no push service, or does not reach it. One that still comes was told as not
     // saved, but a later try gets the same one, until that is ended too.
+    isWanted = false;
     coming?.then(
       (late) => {
-        if (thisTry === lastTry || !isWanted) void letGo(late);
+        if (!isWanted) void letGo(late);
       },
       () => undefined,
     );
