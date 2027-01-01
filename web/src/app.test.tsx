@@ -3,7 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
-import { createLoopsApiFake, loop, run } from './loops-api-fake.ts';
+import { createLoopsApiFake, loop, run, runRow } from './loops-api-fake.ts';
 import {
   chatMeeting,
   createMeetingApiFake,
@@ -13193,5 +13193,71 @@ describe('the notice of reminders that reached no device', () => {
     // A second tap on Undo.
     await press(noticeButton('Show reminders'));
     expect(document.location.pathname).toBe('/chats/1');
+  });
+});
+
+describe('the way back from a run to its row', () => {
+  beforeEach(() => {
+    loopsApi.readLoop.mockResolvedValue(ok(loop('3')));
+    const rows = ['9', '7'].map((id) => runRow(id, { timeLine: `Run ${id}` }));
+    loopsApi.readRuns.mockResolvedValue(ok({ runs: rows, hasMore: false }));
+    loopsApi.readRun.mockResolvedValue(ok(run({ chatId: '40' })));
+    // A test before that held the clock leaves jsdom without frames.
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
+      window.setTimeout(() => frame(performance.now())),
+    );
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
+  });
+
+  function row(id: string) {
+    return screen.getByRole('link', { name: `Run ${id}` });
+  }
+
+  /** The row gets the focus a frame after the page is drawn. */
+  async function backToLoop() {
+    await press(screen.getByRole('button', { name: 'Back to loop' }));
+    await wait(50);
+  }
+
+  /** As the browser's Back does it. */
+  async function browserBack(to: string) {
+    history.back();
+    await waitFor(() => expect(document.location.pathname).toBe(to));
+    await wait(50);
+  }
+
+  test('also when the run was reached again by the browser', async () => {
+    await openPage('/loops/3');
+    await press(row('7'));
+    await backToLoop();
+    await browserBack('/loops/3/7');
+    await browserBack('/loops/3');
+
+    expect(document.activeElement).toBe(row('7'));
+  });
+
+  test('is of the run that is left, not of the one that was pressed', async () => {
+    await openPage('/loops/3');
+    await press(row('7'));
+    await goTo('/loops/3/9');
+    await backToLoop();
+
+    expect(document.activeElement).toBe(row('9'));
+  });
+
+  test('also after the page was loaded at the run', async () => {
+    await openPage('/loops/3/7');
+    await backToLoop();
+
+    expect(document.activeElement).toBe(row('7'));
+  });
+
+  test('is forgotten once the loop and its runs are left', async () => {
+    await openPage('/loops/3/7');
+    await goTo('/chats/1');
+    await goTo('/loops/3');
+    await wait(50);
+
+    expect(document.activeElement).not.toBe(row('7'));
   });
 });

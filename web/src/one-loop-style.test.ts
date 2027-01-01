@@ -32,3 +32,23 @@ test('the task keeps its line breaks and is cut after six lines', () => {
 test('a state that needs the owner is amber', () => {
   expect(declared('.one-loop-danger')).toContain('color: var(--color-danger);');
 });
+
+test('Stop is 104 by 48 at least, in the colour of a chosen thing', () => {
+  const button = declared('.one-loop-stop');
+  expect(button).toContain('min-width: 6.5rem;');
+  expect(button).toContain('min-height: 3rem;');
+  expect(button).toContain('background: var(--color-selected);');
+  expect(button).toContain('font-weight: 700;');
+});
+
+test('a button keeps its width while it says Saving', () => {
+  expect(declared('.one-loop-act::before')).toContain('content: "Saving";');
+  expect(declared('.one-loop-act::after')).toContain('content: attr(data-word);');
+});
+
+test('a waiting sentence keeps its room unseen, and a held act looks held', () => {
+  expect(declared('.one-loop-failure[data-waiting]')).toContain('visibility: hidden;');
+  const held = declared('.one-loop .one-loop-act[data-held], .one-loop .one-loop-stop[data-held]');
+  expect(held).toContain('color: var(--color-text-muted);');
+  expect(held).toContain('cursor: default;');
+});

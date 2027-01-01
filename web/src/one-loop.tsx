@@ -1,4 +1,12 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { LoadFailure, SkeletonRows } from './chat-list-rows.tsx';
 import { useDroppedFiles } from './dropped-files.ts';
@@ -7,8 +15,23 @@ import { LoopRunsList } from './loop-runs-list.tsx';
 import type { Loop, LoopsApi } from './loops-types.ts';
 import { MemoryText } from './memory-text.tsx';
 import { modelName } from './model-choice.ts';
+import {
+  Failure,
+  type LoopActs,
+  PauseAndDelete,
+  StopButton,
+  useLoopActs,
+} from './one-loop-acts.tsx';
 import { useOneLoop } from './one-loop-read.ts';
+import {
+  type LoopVisit,
+  notePress,
+  useBringBack,
+  useKeepPage,
+  useKeptVisit,
+} from './one-loop-visit.ts';
 import type { StatusLineWords } from './one-memory.tsx';
+import { isPressTooSoonAfter } from './press-pause.ts';
 import { useRestAfterMove } from './use-rest-after-move.ts';
 // The page has the build of one memory, in what scrolls on the memories page.
 import './memories-page.css';
@@ -26,6 +49,8 @@ type OneLoopProps = StatusLineWords & {
   // While the page loads anew for a login, no failure is told.
   isReloading: boolean;
   hasLoginEnded: boolean;
+  // Outlives this page, for the way back from a run.
+  visit: RefObject<LoopVisit | undefined>;
   onLoginEnded(): void;
   onOpenLoops(): void;
   onOpenRun(runId: string): void;
@@ -34,15 +59,32 @@ type OneLoopProps = StatusLineWords & {
 /** What stands under the bar at the address of one loop. */
 export function OneLoop(props: OneLoopProps) {
   const { loopId, isReloading, hasLoginEnded, say, takeBack } = props;
-  const read = useOneLoop(props.api, loopId, hasLoginEnded, props.onLoginEnded);
+  const regionRef = useRef<HTMLDivElement>(null);
+  const wayBack = { loopId, visit: props.visit, regionRef };
+  const leftVisit = useKeptVisit(wayBack);
+  const read = useOneLoop(props.api, loopId, hasLoginEnded, props.onLoginEnded, leftVisit?.runs);
   const { loop, problem, runs, runsProblem } = read;
+  const acts = useLoopActs({
+    loopId,
+    api: props.api,
+    loop,
+    say,
+    takeBack,
+    onLoginEnded: props.onLoginEnded,
+    noteChanged: read.noteChanged,
+    readAgain: read.readAgain,
+    onDeleted: showStateLine,
+  });
+  const [isTaskAskedWhole, setIsTaskAskedWhole] = useState(leftVisit?.isTaskWhole === true);
+  useKeepPage(wayBack, runs, isTaskAskedWhole);
+  useBringBack(wayBack, leftVisit, loop !== undefined && runs !== undefined);
   const allRef = useRef<HTMLButtonElement>(null);
   const runsHeadingRef = useRef<HTMLHeadingElement>(null);
-  const regionRef = useRef<HTMLDivElement>(null);
   // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
   useTellWhenWaitingBegins(loop, { say, takeBack });
   const refusePressTooSoon = useRestAfterMove(regionRef);
+  const wentToTopAt = useRef(Number.NEGATIVE_INFINITY);
 
   const isLoginEnded = hasLoginEnded || problem === 'login-ended' || runsProblem === 'login-ended';
 
@@ -54,14 +96,41 @@ export function OneLoop(props: OneLoopProps) {
   }, [loop?.state, runsProblem, isLoginEnded]);
 
   function tryAgain() {
-    // Try again leaves while the loop loads, and would take the focus with it.
-    allRef.current?.focus({ preventScroll: true });
+    // Try again leaves while the loop loads, and would take the focus with it. On the way back from a
+    // run its row takes it from what scrolls.
+    if (leftVisit?.leftRunId === undefined) allRef.current?.focus({ preventScroll: true });
+    else regionRef.current?.focus({ preventScroll: true, focusVisible: false });
     read.retry();
+  }
+
+  /** After Delete the state line alone tells what became of the loop, and until when. */
+  function showStateLine() {
+    const region = regionRef.current;
+    const line = region?.querySelector('.one-loop-state > p');
+    if (!region || !line) return;
+    const seen = region.getBoundingClientRect();
+    const { top, bottom } = line.getBoundingClientRect();
+    if (top >= seen.top && bottom <= seen.bottom) return;
+    region.scrollTop = 0;
+    wentToTopAt.current = performance.now();
+  }
+
+  // The rest after a move counts places in the page's contents, which a jump to the top leaves as
+  // they are, though it brings other buttons under the finger.
+  function refuseSecondTap(event: MouseEvent) {
+    if (!isPressTooSoonAfter(wentToTopAt.current)) return refusePressTooSoon(event);
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function tryRunsAgain() {
     runsHeadingRef.current?.focus({ preventScroll: true });
     read.retry();
+  }
+
+  function openRun(runId: string) {
+    notePress(wayBack, runId);
+    props.onOpenRun(runId);
   }
 
   function whyNotShown() {
@@ -89,7 +158,7 @@ export function OneLoop(props: OneLoopProps) {
         isReadingMore={read.isReadingMore}
         hasFailedToReadMore={read.hasFailedToReadMore}
         onReadMore={read.readMore}
-        onOpen={props.onOpenRun}
+        onOpen={openRun}
       />
     );
   }
@@ -102,7 +171,7 @@ export function OneLoop(props: OneLoopProps) {
       role="group"
       aria-label="Loop"
       tabIndex={-1}
-      onClickCapture={refusePressTooSoon}
+      onClickCapture={refuseSecondTap}
     >
       <div className="one-memory one-loop">
         <button ref={allRef} type="button" className="one-memory-all" onClick={props.onOpenLoops}>
@@ -111,7 +180,14 @@ export function OneLoop(props: OneLoopProps) {
         {loop ? (
           <>
             {isLoginEnded && !isReloading && <LoginEndedLine />}
-            <LoadedLoop loop={loop} onOpenRun={props.onOpenRun} />
+            <LoadedLoop
+              loop={loop}
+              acts={acts}
+              onOpenRun={openRun}
+              isTaskAskedWhole={isTaskAskedWhole}
+              onShowAllOfTask={() => setIsTaskAskedWhole(true)}
+            />
+            <PauseAndDelete loop={loop} acts={acts} />
             <h2 ref={runsHeadingRef} className="one-memory-heading" tabIndex={-1}>
               Runs
             </h2>
@@ -157,10 +233,13 @@ function useTellWhenWaitingBegins(loop: Loop | undefined, { say, takeBack }: Sta
   useEffect(() => () => takeBack(said.current), [takeBack]);
 }
 
-type LoadedLoopProps = { loop: Loop; onOpenRun(runId: string): void };
+type StateProps = { loop: Loop; acts: LoopActs; onOpenRun(runId: string): void };
+
+type LoadedLoopProps = StateProps & { isTaskAskedWhole: boolean; onShowAllOfTask(): void };
 
 /** From the name to the task. */
-function LoadedLoop({ loop, onOpenRun }: LoadedLoopProps) {
+function LoadedLoop(props: LoadedLoopProps) {
+  const { loop, acts, onOpenRun } = props;
   const { saidLast } = loop;
   // A deleted or ended loop has no Resume, though it keeps why it was paused.
   const isOver = loop.state === 'deleted' || loop.state === 'ended';
@@ -171,7 +250,7 @@ function LoadedLoop({ loop, onOpenRun }: LoadedLoopProps) {
       <h2 className="one-memory-text">
         <MemoryText text={loop.name} />
       </h2>
-      <State loop={loop} onOpenRun={onOpenRun} />
+      <State loop={loop} acts={acts} onOpenRun={onOpenRun} />
       {saidLast && (
         <>
           <h2 className="one-memory-heading">What it said last</h2>
@@ -201,13 +280,18 @@ function LoadedLoop({ loop, onOpenRun }: LoadedLoopProps) {
           This task was set beside text that is not yours. Read it before you press Resume.
         </p>
       )}
-      <Task text={loop.task} isWarned={isWarned} />
+      <Task
+        text={loop.task}
+        isWarned={isWarned}
+        isAskedWhole={props.isTaskAskedWhole}
+        onShowAll={props.onShowAllOfTask}
+      />
     </>
   );
 }
 
 /** The state in words, and under it the way to the run that waits or runs. */
-function State({ loop, onOpenRun }: LoadedLoopProps) {
+function State({ loop, acts, onOpenRun }: StateProps) {
   const { state, stateLine, pausedLine, waitingRunId, runningRunId } = loop;
   const hasFailed = state === 'paused' && loop.pauseReason === 'failures';
   let runId: string | null = null;
@@ -234,12 +318,16 @@ function State({ loop, onOpenRun }: LoadedLoopProps) {
         <p>{stateLine}</p>
       )}
       {pausedLine !== null && <p>{pausedLine}</p>}
-      {/* One button for both, so that it keeps the focus as a command begins to wait. */}
-      {runId !== null && (
-        <button type="button" className={runButtonClass} onClick={() => onOpenRun(runId)}>
-          {runWords}
-        </button>
-      )}
+      <div className="one-loop-run-buttons">
+        {state === 'running' && <StopButton loop={loop} acts={acts} />}
+        {/* One button for both, so that it keeps the focus as a command begins to wait. */}
+        {runId !== null && (
+          <button type="button" className={runButtonClass} onClick={() => onOpenRun(runId)}>
+            {runWords}
+          </button>
+        )}
+      </div>
+      <Failure acts={acts} of={['stop']} />
     </div>
   );
 }
@@ -253,10 +341,11 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
+type TaskProps = { text: string; isWarned: boolean; isAskedWhole: boolean; onShowAll(): void };
+
 /** Six lines of the task until it is asked for whole. With the warning over it, it is whole. */
-function Task({ text, isWarned }: { text: string; isWarned: boolean }) {
+function Task({ text, isWarned, isAskedWhole, onShowAll }: TaskProps) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const [isAskedWhole, setIsAskedWhole] = useState(false);
   const [isCut, setIsCut] = useState(false);
   const isWhole = isWarned || isAskedWhole;
 
@@ -275,7 +364,7 @@ function Task({ text, isWarned }: { text: string; isWarned: boolean }) {
   function showAll() {
     // The button goes, and would take the focus with it.
     boxRef.current?.focus({ preventScroll: true });
-    setIsAskedWhole(true);
+    onShowAll();
   }
 
   return (

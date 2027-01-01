@@ -67,6 +67,7 @@ import {
 } from './model-choice.ts';
 import { ModelSheet } from './model-sheet.tsx';
 import { OneLoop } from './one-loop.tsx';
+import { useLoopVisit } from './one-loop-visit.ts';
 import {
   PointList,
   PointsNotLoaded,
@@ -339,6 +340,7 @@ export function App(props: AppProps) {
   const lateBackup = useLateBackup(api);
   const reminders = useReminders(remindersApi, remindersPlace, login.handleEnded);
   const run = useRun(loopsApi, address.loops, login.handleEnded);
+  const loopVisit = useLoopVisit(loopId, runId);
   const push = usePush(pushApi, remindersPlace, login.handleEnded);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
@@ -1425,6 +1427,7 @@ export function App(props: AppProps) {
               api={loopsApi}
               isReloading={login.isReloading}
               hasLoginEnded={login.notice !== undefined}
+              visit={loopVisit}
               say={statusLine.say}
               takeBack={statusLine.takeBack}
               onLoginEnded={login.handleEnded}
