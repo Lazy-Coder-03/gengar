@@ -14,6 +14,9 @@ const SENDS_PER_TICK = 20;
 const TRY_AGAIN_MILLISECONDS = [5_000, 30_000];
 // Three tries of 15 s with their waits end before it.
 const ROUND_LIMIT_MILLISECONDS = 90_000;
+// The push service may have what was sent already, and its answer tells. It comes within a second as
+// a rule.
+const ANSWER_AFTER_STOP_MILLISECONDS = 4_000;
 
 const DUE_COLUMNS = `id, words, time_zone as "timeZone", due_at as "dueAt",
   next_due_at as "nextDueAt", paused_at as "pausedAt", is_late as "isLate",
@@ -26,7 +29,10 @@ export type ReminderSchedule = {
    */
   tick(): Promise<void>;
   start(): void;
-  /** Tries nothing again, and resolves once a running tick has written what is known. */
+  /**
+   * Tries nothing again. Resolves once a request that is under way has its answer, or after 4
+   * seconds without one, and what is known is written.
+   */
   stop(): Promise<void>;
 };
 
@@ -49,6 +55,8 @@ export function createReminderSchedule({
   let timer: NodeJS.Timeout | undefined;
   let runningTick: Promise<void> | undefined;
   const stopping = new AbortController();
+  /** Ends the requests that are still without an answer some seconds after a stop. */
+  const givingUp = new AbortController();
   /** One for each reminder whose notification is under way. They outlast their tick. */
   const rounds = new Set<Promise<void>>();
 
@@ -100,7 +108,8 @@ export function createReminderSchedule({
     hideWords: boolean,
   ): Promise<boolean> {
     const limit = AbortSignal.timeout(ROUND_LIMIT_MILLISECONDS);
-    const signal = AbortSignal.any([stopping.signal, limit]);
+    const noMoreTries = AbortSignal.any([stopping.signal, limit]);
+    const noAnswer = AbortSignal.any([givingUp.signal, limit]);
     let isSent = false;
 
     /** Returns the devices whose push service does not have it. */
@@ -111,7 +120,7 @@ export function createReminderSchedule({
     ): Promise<PushDevice[]> {
       const { payload, ...options } = notificationFor(current, settings, publicAddress);
       const results = await Promise.all(
-        waiting.map((device) => sender.send(device, payload, options, signal)),
+        waiting.map((device) => sender.send(device, payload, options, noAnswer)),
       );
       if (results.includes('taken')) isSent = true;
       for (const [index, device] of waiting.entries()) {
@@ -122,11 +131,11 @@ export function createReminderSchedule({
 
     let left = await sendOnce(reminder, devicesOn, { hideWords });
     for (const milliseconds of TRY_AGAIN_MILLISECONDS) {
-      if (left.length === 0 || signal.aborted) break;
-      await waitUnlessEnded(milliseconds, signal);
-      if (signal.aborted) break;
+      if (left.length === 0 || noMoreTries.aborted) break;
+      await waitUnlessEnded(milliseconds, noMoreTries);
+      if (noMoreTries.aborted) break;
       const next = await readForNextTry(reminder, left);
-      if (next === undefined) break;
+      if (next === undefined || noMoreTries.aborted) break;
       left = await sendOnce(next.current, next.stillOn, next.settings);
     }
     return isSent;
@@ -179,8 +188,10 @@ export function createReminderSchedule({
     async stop() {
       clearInterval(timer);
       stopping.abort();
+      const giveUp = setTimeout(() => givingUp.abort(), ANSWER_AFTER_STOP_MILLISECONDS);
       await runningTick;
       await Promise.all(rounds);
+      clearTimeout(giveUp);
     },
   };
 }
