@@ -44,7 +44,7 @@ Fixed by `docs/design.md`, "Look and movement" and "Chat": always dark, near-bla
 | `code` | 14 / 20 | 400 | code blocks, commands, what a step was given and gave; inline code is 0.9em |
 | `small` | 13 / 18 | 400 | dates, and the names of topics on the memory map, where a larger size would leave out more of them (`tiny-text`) |
 
-Text fields are never under 16 px, because iOS zooms into smaller ones. Curly quotes and the `…` character in copy; no em dashes. Dates and times through `Intl.DateTimeFormat` with the browser's language, tabular figures. Tokens are short in a row of figures (`3.1k`, `84k`, `1.2M`) and written out to two digits in a sentence (`about 84,000`); dollars have two decimals, a whole credit none; a percent is whole. What is not known says so and is never zero.
+Text fields are never under 16 px, because iOS zooms into smaller ones. Curly quotes and the `…` character in copy; no em dashes. Dates and times through `Intl.DateTimeFormat` with the browser's language, tabular figures. Tokens are short in a row of figures (`3.1k`, `84k`, `1.2M`) and written out to two digits in a sentence (`about 84,000`); dollars have two decimals, a whole credit none; a percent is whole. What is not known says so and is never zero. A cost that holds an estimate has `about` before it (`about $1.27`).
 
 ## Colour roles
 

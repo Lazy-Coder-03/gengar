@@ -68,6 +68,7 @@ test('the figures of no messages', () => {
     hasEndedReplySinceClear: false,
     costUsd: 0,
     hasUnknownCost: false,
+    hasEstimatedCost: false,
     cacheShare: undefined,
   });
 });
@@ -102,6 +103,13 @@ test('the held model of before a clear does not count', () => {
 test('a stopped reply with a model and no cost holds nothing', () => {
   const stopped = reply('2', { status: 'stopped', costUsd: null, usage: null });
   expect(chatFiguresFrom([asked('1'), stopped]).heldModel).toBeUndefined();
+});
+
+test('a cut off reply with an estimated cost does not hold the chat', () => {
+  const cutOff = reply('3', { status: 'stopped', model: 'opus', costUsd: 0.01, usage: null });
+  const messages = [asked('1'), reply('2', { model: 'haiku' }), cutOff];
+  expect(chatFiguresFrom(messages).heldModel).toBe('haiku');
+  expect(chatFiguresFrom([cutOff]).heldModel).toBeUndefined();
 });
 
 test('the context use is the newest known one', () => {
@@ -178,6 +186,19 @@ test('the cost is unknown when no ended reply has one', () => {
   expect(figures.hasUnknownCost).toBe(true);
 });
 
+test('a cost without a usage is an estimate and counts in the sum', () => {
+  const cutOff = reply('2', { status: 'interrupted', costUsd: 0.5, usage: null });
+  expect(chatFiguresFrom([reply('1'), cutOff])).toMatchObject({
+    costUsd: 0.75,
+    hasUnknownCost: false,
+    hasEstimatedCost: true,
+    cacheShare: 0.7,
+  });
+  expect(chatFiguresFrom([reply('1'), running('2')]).hasEstimatedCost).toBe(false);
+  const unknown = reply('2', { costUsd: null, usage: null });
+  expect(chatFiguresFrom([reply('1'), unknown]).hasEstimatedCost).toBe(false);
+});
+
 test('the cache share is what was read from the cache of all the input', () => {
   const allFresh = { ...usage, inputTokens: 10_000, cacheReadTokens: 0, cacheWriteTokens: 0 };
   const figures = chatFiguresFrom([
@@ -206,6 +227,7 @@ test('a message without figures', () => {
     hasEndedReplySinceClear: true,
     costUsd: undefined,
     hasUnknownCost: true,
+    hasEstimatedCost: false,
     cacheShare: undefined,
   });
 });
@@ -238,6 +260,7 @@ test("a meeting's first message is no ended reply and costs nothing", () => {
     hasEndedReplySinceClear: false,
     costUsd: 0,
     hasUnknownCost: false,
+    hasEstimatedCost: false,
     cacheShare: undefined,
   });
   const figures = chatFiguresFrom([greeting, asked('2'), reply('3', { costUsd: 0.02 })]);

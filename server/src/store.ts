@@ -36,8 +36,9 @@ export type ChatMessage = {
   error: string | null;
   model: string | null;
   effort: string | null;
+  /** An estimate for a reply that ended without a result of the agent. */
   costUsd: number | null;
-  /** The tokens of the reply's model calls together. The input is in three parts. */
+  /** The tokens of the reply's model calls together. The input is in three parts. Null with an estimate. */
   usage: Omit<ModelTotals, 'costUsd'> | null;
   /** What the model's session held at the end of the reply. */
   contextUse: ContextUse | null;
@@ -208,6 +209,8 @@ export const CHAT_PDF_BYTES_LIMIT = 14 * 1024 * 1024;
 const UNSENT_FILE_HOURS = 24;
 
 const TITLE_SOURCE_CHARACTERS = 2_000;
+// A reply that was cut before the model told any usage can have been paid for all the same.
+const LEAST_ESTIMATE_USD = 0.01;
 
 // What JavaScript's `trim` takes away, so that the list and the page agree on a text without words.
 const BLANKS =
@@ -317,13 +320,19 @@ export type Store = {
     status: 'done' | 'failed' | 'taken_back';
     result: string;
   }): Promise<number>;
+  /** What a running reply has cost up to now. It counts only when the reply ends without a session. */
+  saveCostSoFar(replyId: string, costUsd: number): Promise<void>;
+  /** Without a session the reply's cost is an estimate, and the chat's totals stay as they are. */
   finishReply(input: {
     replyId: string;
     status: 'done' | 'stopped' | 'failed';
     error?: string;
     session?: Session;
+    /** The last one, which may not have been stored. */
+    costSoFarUsd?: number;
     contextUse?: ContextUse;
   }): Promise<number>;
+  /** Each gets an estimate of its cost, as one that ends without a session. */
   markRunningRepliesInterrupted(): Promise<number>;
   listChats(): Promise<ChatSummary[]>;
   readChat(chatId: string): Promise<ChatMessage[] | undefined>;
@@ -530,7 +539,8 @@ export function createStore(pool: Pool): Store {
              select from tool_calls
              where reply_id = messages.id and name = $2 and input->>'trigger' = 'manual'
            ) as is_compaction
-           from messages where chat_id = $1 and cost_usd is not null order by id desc limit 1`,
+           from messages where chat_id = $1 and cost_usd is not null and not cost_is_estimate
+           order by id desc limit 1`,
           [chatId, COMPACTION_NAME],
         );
         if (sessionId === undefined || !last.rows[0] || last.rows[0].is_compaction) {
@@ -748,10 +758,19 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    finishReply({ replyId, status, error, session, contextUse }) {
+    async saveCostSoFar(replyId, costUsd) {
+      const { rowCount } = await pool.query(
+        "update messages set cost_so_far_usd = $2 where id = $1 and status = 'running'",
+        [replyId, costUsd],
+      );
+      if (rowCount === 0) throw new Error(`Reply ${replyId} is not running`);
+    },
+
+    finishReply({ replyId, status, error, session, costSoFarUsd, contextUse }) {
       return inTransaction(pool, async (client) => {
         const eventNumber = await endReply(client, replyId, status, error);
         if (session) await saveSession(client, replyId, session);
+        else await saveEstimatedCost(client, replyId, costSoFarUsd);
         if (contextUse) {
           const saveUse = 'update messages set context_use = $2 where id = $1';
           await client.query(saveUse, [replyId, cleanJson(contextUse)]);
@@ -765,7 +784,10 @@ export function createStore(pool: Pool): Store {
         const running = await client.query(
           "select id from messages where status = 'running' order by id",
         );
-        for (const { id } of running.rows) await endReply(client, id, 'interrupted');
+        for (const { id } of running.rows) {
+          await endReply(client, id, 'interrupted');
+          await saveEstimatedCost(client, id);
+        }
         return running.rows.length;
       });
     },
@@ -844,8 +866,9 @@ export function createStore(pool: Pool): Store {
       // One statement, so a reply's text, event number, tool calls and commands are from the same
       // moment.
       const messages = await pool.query(
-        `select id, role, text, status, error, model, effort, cost_usd, input_tokens, output_tokens,
-           cache_read_tokens, cache_write_tokens, context_use, send_id, created_at,
+        `select id, role, text, status, error, model, effort, cost_usd, cost_is_estimate,
+           input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, context_use, send_id,
+           created_at,
            case when role = 'assistant' then event_count end as last_event_number,
            (select coalesce(json_agg(summary order by summary.id::bigint), '[]')
             from (
@@ -905,7 +928,7 @@ export function createStore(pool: Pool): Store {
         effort: row.effort,
         costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
         usage:
-          row.cost_usd === null
+          row.cost_usd === null || row.cost_is_estimate
             ? null
             : {
                 inputTokens: row.input_tokens,
@@ -1538,6 +1561,22 @@ async function endReply(
   );
   await insertEvent(client, replyId, eventNumber, 'finished', { status, error });
   return eventNumber;
+}
+
+/**
+ * The chat's totals stay as they were. Raised by an estimate, they could pass what the session tells
+ * next, and all of the session would then be counted again.
+ */
+async function saveEstimatedCost(
+  client: PoolClient,
+  replyId: string,
+  costSoFarUsd?: number,
+): Promise<void> {
+  await client.query(
+    `update messages set cost_usd = greatest(cost_so_far_usd, $2, $3), cost_is_estimate = true
+     where id = $1`,
+    [replyId, LEAST_ESTIMATE_USD, costSoFarUsd ?? null],
+  );
 }
 
 // The reply's own usage is worked out in SQL, where costs are exact decimals.

@@ -1,4 +1,7 @@
 import { getEventListeners } from 'node:events';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   createSdkMcpServer,
   type Options,
@@ -7,6 +10,7 @@ import {
   type SDKToolProgressMessage,
   type SDKUserMessage,
   type SDKUserMessageReplay,
+  tool,
 } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
@@ -24,6 +28,7 @@ import {
   SCRIPTED_PIECES_WITH_STEPS,
 } from './model.ts';
 import { sandboxSettings } from './sandbox.ts';
+import { createStandInModelApi, runTestAgent, testAgentEnvironment } from './stand-in-model-api.ts';
 
 type AgentInput = Parameters<typeof createAgentModel>[0];
 type Prompt = AsyncIterable<SDKUserMessage>;
@@ -1434,7 +1439,7 @@ test('a side call has its own instructions and leaves no session', async () => {
 
 test('yields text from top-level partial frames only', async () => {
   const model = modelSending(
-    { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start' } },
+    { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_stop' } },
     {
       type: 'stream_event',
       parent_tool_use_id: null,
@@ -2445,3 +2450,138 @@ test('a new session gets the id it was given, and a session to go on with keeps 
   expect(resumed).toMatchObject({ resume: 'session-0' });
   expect(resumed).not.toHaveProperty('sessionId');
 });
+
+function messageStart(id: string, usage: object, model = 'claude-opus-5-6') {
+  const event = { type: 'message_start', message: { id, model, usage } };
+  return { type: 'stream_event', parent_tool_use_id: null, event };
+}
+
+function messageDelta(usage: object) {
+  const event = { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage };
+  return { type: 'stream_event', parent_tool_use_id: null, event };
+}
+
+function costsOf(pieces: ModelPiece[]): number[] {
+  const costs: number[] = [];
+  for (const piece of pieces) {
+    if (typeof piece !== 'string' && piece.kind === 'cost_so_far') costs.push(piece.costUsd);
+  }
+  return costs;
+}
+
+test('cost so far: each response counts at its start and grows with its output', async () => {
+  const model = modelSending(
+    messageStart('msg_1', {
+      input_tokens: 1_000,
+      output_tokens: 1,
+      cache_read_input_tokens: 10_000,
+      cache_creation_input_tokens: 2_000,
+    }),
+    textFrame('Hello'),
+    messageDelta({ output_tokens: 50 }),
+    // The figures of a later one are those of the whole response, not what it adds.
+    messageDelta({ output_tokens: 100, input_tokens: null, cache_read_input_tokens: 10_000 }),
+    messageStart('msg_2', {
+      input_tokens: 500,
+      output_tokens: 1,
+      cache_read_input_tokens: null,
+      cache_creation_input_tokens: null,
+    }),
+    messageDelta({ input_tokens: 700, output_tokens: 200 }),
+    successResult,
+  );
+  const { pieces, end } = await readReply(model, callWith());
+  const input = 0.004 + 0.002 + 0.016;
+  expect(costsOf(pieces)).toEqual([
+    expect.closeTo(input + 0.00002, 10),
+    expect.closeTo(input + 0.001, 10),
+    expect.closeTo(input + 0.002, 10),
+    expect.closeTo(input + 0.002 + 0.00202, 10),
+    expect.closeTo(input + 0.002 + 0.0068, 10),
+  ]);
+  expect(pieces.filter((piece) => typeof piece === 'string')).toEqual(['Hello']);
+  expect(end).toMatchObject({ status: 'done', totals: opusTotals });
+});
+
+test('cost so far: a response counts at the price of the model that gave it', async () => {
+  const usage = { input_tokens: 1_000, output_tokens: 0 };
+  const model = modelSending(
+    messageStart('msg_1', usage, 'claude-sonnet-5-6'),
+    messageStart('msg_2', usage, 'claude-fable-5-2'),
+    successResult,
+  );
+  const { pieces } = await readReply(model, callWith());
+  expect(costsOf(pieces)).toEqual([expect.closeTo(0.002, 10), expect.closeTo(0.01, 10)]);
+});
+
+test('cost so far: it is told of a reply that ends without a result', async () => {
+  const model = modelSending(messageStart('msg_1', { input_tokens: 1_000, output_tokens: 0 }));
+  const { pieces, end } = await readReply(model, callWith());
+  expect(costsOf(pieces)).toEqual([expect.closeTo(0.004, 10)]);
+  expect(end).toStrictEqual({ status: 'failed', error: generalFailure });
+});
+
+test('cost so far: a usage without its output tells no cost', async () => {
+  const model = modelSending(
+    messageStart('msg_1', { input_tokens: 1_000, output_tokens: 0 }),
+    messageDelta({}),
+    successResult,
+  );
+  const { pieces, end } = await readReply(model, callWith());
+  expect(costsOf(pieces)).toEqual([expect.closeTo(0.004, 10)]);
+  expect(end.status).toBe('done');
+});
+
+// The agent's real program, which sends one assistant message for each block of a response.
+test.each([
+  { model: 'haiku', costUsd: 0.0011 },
+  { model: 'sonnet', costUsd: 0.02 },
+  { model: 'opus', costUsd: 0.04 },
+  { model: 'fable', costUsd: 0.076 },
+] as const)(
+  'three blocks count once, as the agent counts them: $model',
+  { timeout: 90_000 },
+  async ({ model, costUsd }) => {
+    const folder = await mkdtemp(join(tmpdir(), 'cost-so-far-'));
+    const configDirectory = join(folder, 'config');
+    await mkdir(configDirectory);
+    const call = { name: 'mcp__gengar__about', input: {} };
+    const usage = {
+      inputTokens: 1_000,
+      outputTokens: 400,
+      cacheReadTokens: 20_000,
+      cacheWriteTokens: 3_000,
+    };
+    const api = await createStandInModelApi([[call, call, call]], usage);
+    try {
+      const query = ({ options = {} }: { options?: Options }) => {
+        const env = { ...options.env, ...testAgentEnvironment(api.url, folder) };
+        async function* messages() {
+          yield* await runTestAgent('Hello', { ...options, env });
+        }
+        return Object.assign(messages(), {
+          interrupt: async () => {},
+          getContextUsage: async () => usageAnswer,
+        });
+      };
+      const nothing = tool('about', 'Says nothing', {}, async () => ({ content: [] }));
+      const about = {
+        server: () => createSdkMcpServer({ name: 'gengar', tools: [nothing] }),
+        toolNames: [call.name],
+      };
+      const agent = agentModelWith(query, { configDirectory, about });
+      const { pieces, end } = await readReply(agent, callWith({ model }));
+
+      const started = pieces.filter(
+        (piece) => typeof piece !== 'string' && piece.kind === 'tool_call_started',
+      );
+      expect(started).toHaveLength(3);
+      // One response with the three calls, and one that says "Done".
+      expect(costsOf(pieces).at(-1)).toBeCloseTo(2 * costUsd, 10);
+      expect(end.totals?.costUsd).toBeCloseTo(2 * costUsd, 10);
+    } finally {
+      await api.close();
+      await rm(folder, { recursive: true });
+    }
+  },
+);

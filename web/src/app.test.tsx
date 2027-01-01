@@ -294,7 +294,10 @@ function message(
   const status = role === 'assistant' ? 'done' : null;
   const rest = { status, error: null, lastEventNumber: null, sendId: null, createdAt } as const;
   const none = { files: [], toolCalls: [], commands: [] };
-  const figures = { model: null, effort: null, costUsd: null, usage: null, contextUse: null };
+  const read = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  // The server gives a usage with each cost that is not an estimate.
+  const usage = typeof changes.costUsd === 'number' ? read : null;
+  const figures = { model: null, effort: null, costUsd: null, usage, contextUse: null };
   return { id: `${role} ${text}`, role, text, ...rest, ...none, ...figures, ...changes };
 }
 

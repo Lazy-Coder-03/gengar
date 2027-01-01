@@ -44,6 +44,21 @@ export type ModelRequest = {
   body: string;
 };
 
+/** What each message of the model says it used. The cache writes are those of the 1-hour cache. */
+export type StandInUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+};
+
+const SMALLEST_USAGE: StandInUsage = {
+  inputTokens: 1,
+  outputTokens: 1,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+};
+
 export type StandInModelApi = {
   url: string;
   /** Every request so far, the oldest first. */
@@ -64,7 +79,10 @@ type MessagesBody = {
  * the steps one after the other, each in a message of its own, and then says "Done". A step follows
  * once every call before it has its result.
  */
-export async function createStandInModelApi(steps: ScriptedStep[]): Promise<StandInModelApi> {
+export async function createStandInModelApi(
+  steps: ScriptedStep[],
+  usage: StandInUsage = SMALLEST_USAGE,
+): Promise<StandInModelApi> {
   const requests: ModelRequest[] = [];
 
   const server = createServer(async (incoming, response) => {
@@ -86,7 +104,7 @@ export async function createStandInModelApi(steps: ScriptedStep[]): Promise<Stan
       response.writeHead(400).end('{}');
       return;
     }
-    sendMessage(response, body.model, blocks);
+    sendMessage(response, body.model, blocks, usage);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -155,7 +173,12 @@ function callBlock(call: ScriptedCall, number: number): StreamedBlock {
   };
 }
 
-function sendMessage(response: ServerResponse, model: string, blocks: StreamedBlock[]): void {
+function sendMessage(
+  response: ServerResponse,
+  model: string,
+  blocks: StreamedBlock[],
+  usage: StandInUsage,
+): void {
   const hasCall = blocks.some(({ start }) => 'name' in start);
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   const send = (type: string, data: object) =>
@@ -170,7 +193,17 @@ function sendMessage(response: ServerResponse, model: string, blocks: StreamedBl
       content: [],
       stop_reason: null,
       stop_sequence: null,
-      usage: { input_tokens: 1, output_tokens: 1 },
+      // As the API does, the whole output is told only at the end.
+      usage: {
+        input_tokens: usage.inputTokens,
+        output_tokens: 1,
+        cache_read_input_tokens: usage.cacheReadTokens,
+        cache_creation_input_tokens: usage.cacheWriteTokens,
+        cache_creation: {
+          ephemeral_5m_input_tokens: 0,
+          ephemeral_1h_input_tokens: usage.cacheWriteTokens,
+        },
+      },
     },
   });
   for (const [index, { start, delta }] of blocks.entries()) {
@@ -180,7 +213,7 @@ function sendMessage(response: ServerResponse, model: string, blocks: StreamedBl
   }
   send('message_delta', {
     delta: { stop_reason: hasCall ? 'tool_use' : 'end_turn', stop_sequence: null },
-    usage: { output_tokens: 1 },
+    usage: { output_tokens: usage.outputTokens },
   });
   send('message_stop', {});
   response.end();

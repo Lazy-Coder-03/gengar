@@ -3,6 +3,7 @@ import { Socket } from 'node:net';
 import { Pool, type PoolClient } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createCommandGate } from './command-gate.ts';
+import { createCredit } from './credit.ts';
 import { applyMigrations } from './migrate.ts';
 import type { ModelTotals } from './model.ts';
 import {
@@ -38,6 +39,8 @@ const totals = {
   costUsd: 0.0123456,
 };
 const session = { sessionId: 'session-1', totals };
+/** What a reply without a result costs at least. */
+const LEAST_COST_USD = 0.01;
 
 let pool: Pool;
 let dropSchema: () => Promise<void>;
@@ -479,7 +482,8 @@ databaseTest("a reply without totals leaves the chat's totals", async () => {
     output_tokens: null,
     cache_read_tokens: null,
     cache_write_tokens: null,
-    cost_usd: null,
+    cost_usd: String(LEAST_COST_USD),
+    cost_is_estimate: true,
   });
   expect(await readEvents(replyId)).toEqual([
     { number: 1, kind: 'finished', payload: { status: 'failed', error } },
@@ -642,7 +646,8 @@ databaseTest('a title is asked for until the chat has one', async () => {
   await store.saveTitleCall({ chatId, title: 'Another', model: 'haiku' });
   expect(await store.readTitleSource(chatId)).toBeUndefined();
   expect(await store.listChats()).toMatchObject([{ id: chatId, title: 'Cooking leeks' }]);
-  expect(await store.readCostSince(new Date(0))).toBeCloseTo(0.75, 10);
+  // Both replies ended without a session.
+  expect(await store.readCostSince(new Date(0))).toBeCloseTo(0.75 + 2 * LEAST_COST_USD, 10);
   expect(await store.readCostSince(new Date(Date.now() + 60_000))).toBe(0);
 });
 
@@ -1525,7 +1530,7 @@ databaseTest('a stopped reply leaves no tool call running', async () => {
     expect(await readMessage(replyId)).toMatchObject({
       status,
       input_tokens: null,
-      cost_usd: null,
+      cost_usd: String(LEAST_COST_USD),
     });
     expect(await readToolCall(runningId)).toMatchObject({
       status: 'interrupted',
@@ -2690,7 +2695,8 @@ databaseTest('an explanation belongs to the exact text of a command', async () =
   expect(await store.readExplanation('rm  old.txt')).toBeUndefined();
   const messages = await store.readChat(chatId);
   expect(messages?.flatMap(({ commands }) => commands)[0]?.explanation).toBe('It deletes old.txt.');
-  expect(await store.readCostSince(new Date(0))).toBe(0.75);
+  // The reply that asked for the command ended without a session.
+  expect(await store.readCostSince(new Date(0))).toBeCloseTo(0.75 + LEAST_COST_USD, 10);
 
   const long = `a\0${'x'.repeat(9_000)}`;
   await store.saveExplanationCall({ ...call, command: long, explanation: 'Unknown.' });
@@ -3623,4 +3629,107 @@ databaseTest('a deleted meeting takes its lists and leaves the one opening as it
   expect(lists.rows).toEqual([{ chat_id: finishedId }, { chat_id: finishedId }]);
   const opening = await pool.query('select opened_at from first_meeting');
   expect(opening.rows).toEqual([{ opened_at: decisionTime }]);
+});
+
+databaseTest('a reply cut off with a cost keeps it as an estimate', async () => {
+  for (const { costSoFar, costUsd } of [
+    { costSoFar: 0.25, costUsd: 0.25 },
+    { costSoFar: 0.004, costUsd: LEAST_COST_USD },
+    { costSoFar: undefined, costUsd: LEAST_COST_USD },
+  ]) {
+    for (const end of ['restart', 'stopped', 'failed'] as const) {
+      const chatId = await store.createChat();
+      await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done', session });
+      const chatBefore = await readChatRow(chatId);
+      const replyId = await startReplyIn(chatId);
+      if (costSoFar !== undefined) {
+        await store.saveCostSoFar(replyId, costSoFar / 2);
+        await store.saveCostSoFar(replyId, costSoFar);
+      }
+      expect(await readMessage(replyId)).toMatchObject({ cost_usd: null, cost_is_estimate: false });
+
+      if (end === 'restart') await store.markRunningRepliesInterrupted();
+      else await store.finishReply({ replyId, status: end });
+      const cutOff = await readMessage(replyId);
+      expect(Number(cutOff.cost_usd)).toBe(costUsd);
+      expect(cutOff).toMatchObject({ cost_is_estimate: true, input_tokens: null });
+      // The next reply of the session is counted from here, as if this one had not been.
+      expect(await readChatRow(chatId)).toEqual(chatBefore);
+      const shown = (await store.readChat(chatId))?.at(-1);
+      expect(shown).toMatchObject({ id: replyId, costUsd, usage: null });
+    }
+  }
+});
+
+databaseTest('a cost so far that comes with the end counts when it is the higher one', async () => {
+  for (const { stored, atEnd, costUsd } of [
+    { stored: 0.2, atEnd: 0.3, costUsd: 0.3 },
+    { stored: 0.3, atEnd: 0.2, costUsd: 0.3 },
+    { stored: undefined, atEnd: 0.3, costUsd: 0.3 },
+    { stored: undefined, atEnd: 0.001, costUsd: LEAST_COST_USD },
+  ]) {
+    const replyId = await startReply();
+    if (stored !== undefined) await store.saveCostSoFar(replyId, stored);
+    await store.finishReply({ replyId, status: 'stopped', costSoFarUsd: atEnd });
+    const ended = await readMessage(replyId);
+    expect(Number(ended.cost_usd)).toBe(costUsd);
+    expect(ended.cost_is_estimate).toBe(true);
+  }
+});
+
+databaseTest('the next reply after an estimate pays for no reply before the cut one', async () => {
+  const before = { ...totals, costUsd: 8 };
+  for (const { name, costUsd, ownCost } of [
+    { name: 'the total holds the cut spend', costUsd: 8.6, ownCost: 0.6 },
+    { name: 'the total does not hold it', costUsd: 8.1, ownCost: 0.1 },
+  ]) {
+    const chatId = await store.createChat();
+    const first = { sessionId: 'session-1', totals: before };
+    await store.finishReply({
+      replyId: await startReplyIn(chatId),
+      status: 'done',
+      session: first,
+    });
+    const cutOffId = await startReplyIn(chatId);
+    await store.saveCostSoFar(cutOffId, 0.5);
+    await store.markRunningRepliesInterrupted();
+
+    const replyId = await startReplyIn(chatId);
+    const next = { sessionId: 'session-1', totals: { ...laterTotals, costUsd } };
+    await store.finishReply({ replyId, status: 'done', session: next });
+    expect(Number((await readMessage(replyId)).cost_usd), name).toBe(ownCost);
+    expect(Number((await readMessage(cutOffId)).cost_usd), name).toBe(0.5);
+    expect(await readUsage('chats', chatId), name).toEqual({ ...laterTotals, costUsd });
+  }
+});
+
+databaseTest('a result wins over the cost so far', async () => {
+  for (const status of ['done', 'stopped', 'failed'] as const) {
+    const replyId = await startReply();
+    await store.saveCostSoFar(replyId, 3);
+    await store.finishReply({ replyId, status, session });
+    const ended = await readMessage(replyId);
+    expect(Number(ended.cost_usd)).toBe(totals.costUsd);
+    expect(ended.cost_is_estimate).toBe(false);
+  }
+});
+
+databaseTest('the cost so far of a reply that has ended is refused', async () => {
+  const replyId = await startReply();
+  await store.finishReply({ replyId, status: 'done', session });
+  const before = await readAllTables();
+  await expect(store.saveCostSoFar(replyId, 3)).rejects.toThrow('is not running');
+  expect(await readAllTables()).toEqual(before);
+});
+
+databaseTest('an estimate counts in the credit, also once its chat is deleted', async () => {
+  const credit = createCredit(store, { sizeUsd: 2, cycleDay: 1 });
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  await store.saveCostSoFar(replyId, 2);
+  expect(await credit.whyUsedUp()).toBeUndefined();
+  await store.markRunningRepliesInterrupted();
+  expect(await credit.whyUsedUp()).toContain('is used up');
+  await store.deleteChat(chatId);
+  expect(await credit.whyUsedUp()).toContain('is used up');
 });

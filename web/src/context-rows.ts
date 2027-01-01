@@ -60,16 +60,18 @@ function chatPart(figures: ChatFigures): ContextPart {
   return { heading: 'This chat', rows, sentences: [] };
 }
 
-function costWords({ costUsd, hasUnknownCost }: ChatFigures): string {
+function costWords({ costUsd, hasUnknownCost, hasEstimatedCost }: ChatFigures): string {
   if (costUsd === undefined) return NOT_KNOWN;
-  if (hasUnknownCost) return `${dollars(costUsd)} and an unknown part`;
-  return dollars(costUsd);
+  const cost = hasEstimatedCost ? `about ${dollars(costUsd)}` : dollars(costUsd);
+  if (hasUnknownCost) return `${cost} and an unknown part`;
+  return cost;
 }
 
-function cacheWords({ cacheShare, hasUnknownCost }: ChatFigures): string {
+// Neither a reply with an estimated cost nor one without a cost has a usage.
+function cacheWords({ cacheShare, hasUnknownCost, hasEstimatedCost }: ChatFigures): string {
   if (cacheShare === undefined) return NOT_KNOWN;
   const share = percent(cacheShare, 1);
-  if (hasUnknownCost) return `${share} of what is known`;
+  if (hasUnknownCost || hasEstimatedCost) return `${share} of what is known`;
   return share;
 }
 
