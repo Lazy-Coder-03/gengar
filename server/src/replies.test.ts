@@ -70,6 +70,7 @@ type SavedReply = {
   status: ReplyStatus;
   error?: string;
   events: ReplyEvent[];
+  costSoFarUsd?: number;
 };
 type SavedToolCall = {
   id: string;
@@ -293,6 +294,10 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
         payload: { id: toolCallId, status },
       });
       return number;
+    },
+    async saveCostSoFar(replyId: string, costUsd: number) {
+      await writeReply('saveCostSoFar', replyId);
+      runningReply(replyId).costSoFarUsd = costUsd;
     },
     async finishReply(input: FinishInput) {
       await writeReply('finishReply', input.replyId);
@@ -2445,6 +2450,126 @@ databaseTest('a meeting chat: a failed read of the mark ends the reply as failed
     expect(rows).toEqual([{ status: 'failed', error: 'The reply could not be started' }]);
     expect(model.calls).toEqual([]);
     expect(log.mock.calls).toEqual([['Whether a chat is a meeting could not be read (Error)']]);
+  } finally {
+    await drop();
+  }
+});
+
+function costSoFar(costUsd: number): ModelPiece {
+  return { kind: 'cost_so_far', costUsd };
+}
+
+test('a failed store of the cost so far does not end the reply', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore({ failAtCalls: [2] });
+  const model = createScriptedModel({ pieces: [costSoFar(0.1), 'Hel', costSoFar(0.2), 'lo'] });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(store.calls.slice(0, 2)).toEqual(['startReply', 'saveCostSoFar']);
+  expect(reply(store, '1')).toMatchObject({ status: 'done', text: 'Hello', costSoFarUsd: 0.2 });
+  expect(log.mock.calls).toEqual([['The cost so far of a reply could not be saved (Error)']]);
+});
+
+test('a cost so far that could not be stored comes with the end', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore({ failAtCalls: [3] });
+  const end = { status: 'failed', error: 'No answer', totals: undefined } as const;
+  const model = createScriptedModel({ pieces: [costSoFar(0.1), costSoFar(0.2)], end });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').costSoFarUsd).toBe(0.1);
+  expect(store.finished).toMatchObject([{ status: 'failed', costSoFarUsd: 0.2 }]);
+});
+
+test('the second try to save an end has the cost so far too', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore({ failAtCalls: [2, 3] });
+  const model = createScriptedModel({ pieces: [costSoFar(0.2)] });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(store.finished).toMatchObject([{ error: NOT_SAVED, costSoFarUsd: 0.2 }]);
+});
+
+test('a lost end keeps the cost so far', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore({ failAtCalls: [2, 3, 4] });
+  const replies = open(store, createScriptedModel({ pieces: [costSoFar(0.2)] }));
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(store.finished).toEqual([]);
+
+  await replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' });
+  expect(store.finished).toMatchObject([{ replyId: '1', costSoFarUsd: 0.2 }]);
+  await vi.runAllTimersAsync();
+});
+
+databaseTest('cost so far is stored while the reply runs', async () => {
+  vi.useRealTimers();
+  const { pool, drop } = await createTestSchema(url ?? '');
+  try {
+    await applyMigrations(pool);
+    const store = createStore(pool);
+    const costOf = async (replyId: string) => {
+      const { rows } = await pool.query(
+        'select status, cost_so_far_usd, cost_usd, cost_is_estimate from messages where id = $1',
+        [replyId],
+      );
+      return rows[0];
+    };
+    const goesOn = Promise.withResolvers<void>();
+    const model: Model = {
+      async *reply() {
+        yield costSoFar(0.1);
+        yield costSoFar(0.25);
+        await goesOn.promise;
+        return { status: 'done', sessionId: 'session-1', totals };
+      },
+    };
+    const replies = createReplies({ store, model });
+    const chatId = await store.createChat();
+    const replyId = await replies.start({ chatId, text: 'Hello', sendId: 'send-1' });
+    await vi.waitFor(async () =>
+      expect(await costOf(replyId)).toMatchObject({ status: 'running', cost_so_far_usd: '0.25' }),
+    );
+    goesOn.resolve();
+    await vi.waitFor(async () =>
+      expect(await costOf(replyId)).toMatchObject({
+        status: 'done',
+        cost_usd: String(totals.costUsd),
+        cost_is_estimate: false,
+      }),
+    );
+  } finally {
+    await drop();
+  }
+});
+
+databaseTest('a reply stopped without totals keeps what it cost so far', async () => {
+  vi.useRealTimers();
+  const { pool, drop } = await createTestSchema(url ?? '');
+  try {
+    await applyMigrations(pool);
+    const store = createStore(pool);
+    const model: Model = {
+      async *reply({ signal }) {
+        yield costSoFar(0.25);
+        yield 'Hel';
+        await new Promise((resolve) => signal.addEventListener('abort', resolve));
+        return { status: 'stopped' };
+      },
+    };
+    const replies = createReplies({ store, model });
+    const chatId = await store.createChat();
+    const replyId = await replies.start({ chatId, text: 'Hello', sendId: 'send-1' });
+    await vi.waitFor(async () =>
+      expect((await store.readChat(chatId))?.at(-1)).toMatchObject({ text: 'Hel' }),
+    );
+    expect(await replies.stop(replyId)).toBe(true);
+    const { rows } = await pool.query(
+      'select status, cost_usd, cost_is_estimate from messages where id = $1',
+      [replyId],
+    );
+    expect(rows).toEqual([{ status: 'stopped', cost_usd: '0.25', cost_is_estimate: true }]);
   } finally {
     await drop();
   }

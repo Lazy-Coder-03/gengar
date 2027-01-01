@@ -10,6 +10,7 @@ export type ChatFigures = {
   hasEndedReplySinceClear: boolean; // and could have told the context use
   costUsd: number | undefined; // of the ended replies since the chat began
   hasUnknownCost: boolean;
+  hasEstimatedCost: boolean; // a part of the cost is the server's estimate
   cacheShare: number | undefined; // from 0 to 1
 };
 
@@ -29,6 +30,7 @@ export function chatFiguresFrom(messages: ChatMessage[]): ChatFigures {
     hasEndedReplySinceClear: sinceClear.some(isEndedReply),
     costUsd: costOf(endedReplies),
     hasUnknownCost: endedReplies.some((reply) => !hasCost(reply)),
+    hasEstimatedCost: endedReplies.some((reply) => hasCost(reply) && !reply.usage),
     cacheShare: cacheShareOf(endedReplies),
   };
 }
@@ -38,10 +40,11 @@ function isEndedReply({ role, status, model }: ChatMessage): boolean {
   return role === 'assistant' && status !== 'running' && model !== null;
 }
 
-// A reply has a cost once its model has read the chat. One that runs is reading it now.
+// A reply has a usage once its model has read the chat. One that runs is reading it now. A cost alone
+// is an estimate, which a reply also gets when its model never read anything.
 function heldModelOf(sinceClear: ChatMessage[]): Model | undefined {
   const running = sinceClear.find(({ status }) => status === 'running');
-  const holder = running ?? sinceClear.findLast(hasCost);
+  const holder = running ?? sinceClear.findLast((reply) => hasCost(reply) && reply.usage);
   const model = holder?.model;
   if (!model || !MODELS.includes(model)) return undefined;
   return model;

@@ -22,6 +22,7 @@ const everyFigureKnown: ChatFigures = {
   hasEndedReplySinceClear: true,
   costUsd: 1.27,
   hasUnknownCost: false,
+  hasEstimatedCost: false,
   cacheShare: 0.88,
 };
 
@@ -34,6 +35,7 @@ const newChat: ChatFigures = {
   hasEndedReplySinceClear: false,
   costUsd: 0,
   hasUnknownCost: false,
+  hasEstimatedCost: false,
   cacheShare: undefined,
 };
 
@@ -138,6 +140,17 @@ test('a cache share of replies with an unknown one is of what is known', () => {
   expect(values('This chat', rows({ hasUnknownCost: true }))[1]).toBe(
     'Read from cache, all replies: 88% of what is known',
   );
+});
+
+test('a cost that holds an estimate says about, and the cache share is of what is known', () => {
+  expect(values('This chat', rows({ hasEstimatedCost: true }))).toEqual([
+    'Cost of its replies: about $1.27',
+    'Read from cache, all replies: 88% of what is known',
+  ]);
+  expect(values('This chat', rows({ hasEstimatedCost: true, hasUnknownCost: true }))).toEqual([
+    'Cost of its replies: about $1.27 and an unknown part',
+    'Read from cache, all replies: 88% of what is known',
+  ]);
 });
 
 test('a cost and a cache share that are not known say so', () => {

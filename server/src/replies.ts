@@ -4,11 +4,13 @@ import { type ConfirmedMemories, refuseUnconfirmed } from './memory-delete.ts';
 import {
   COMPACTION_NAME,
   type CommandGate,
+  type CostSoFar,
   type Model,
   type ModelCall,
   type ModelChoice,
   type ModelEnd,
   type ModelPiece,
+  type ReplyContent,
   type ToolCallFinished,
   type ToolCallStarted,
 } from './model.ts';
@@ -90,7 +92,12 @@ type RunningReply = {
 };
 
 /** The end of a reply that is still stored as running, because no save of it worked. */
-type LostEnd = { replyId: string; end: ModelEnd; isContentSaved: boolean };
+type LostEnd = {
+  replyId: string;
+  end: ModelEnd;
+  costSoFarUsd: number | undefined;
+  isContentSaved: boolean;
+};
 
 type ReplyStore = Pick<
   Store,
@@ -103,6 +110,7 @@ type ReplyStore = Pick<
   | 'appendReplyText'
   | 'startToolCall'
   | 'finishToolCall'
+  | 'saveCostSoFar'
   | 'finishReply'
 >;
 
@@ -256,9 +264,9 @@ export function createReplies({
       await saveEnd(replyId, { status: 'failed', error: NOT_STARTED });
       return;
     }
-    const { end, isContentSaved } = lostEnd;
+    const { end, costSoFarUsd, isContentSaved } = lostEnd;
     // A whole reply is not made a failure here: the send after this one can try again.
-    await saveEnd(replyId, isContentSaved ? end : notSaved(end));
+    await saveEnd(replyId, isContentSaved ? end : notSaved(end), costSoFarUsd);
   }
 
   async function run(
@@ -281,7 +289,13 @@ export function createReplies({
       readIsMeeting(chatId),
     ]);
     const wholeCall = isMeeting ? { ...callWithNotes, isMeeting } : callWithNotes;
+    let costSoFarUsd: number | undefined;
     const onPiece = async (piece: ModelPiece) => {
+      if (isCostSoFar(piece)) {
+        costSoFarUsd = piece.costUsd;
+        await saveCostSoFar(replyId, piece.costUsd);
+        return;
+      }
       await contentSaver.add(piece);
       // At once, because what the agent looks up after the step is in the session again.
       if (!call.isCompaction && isCompactionStep(piece)) await tellCompacted(call);
@@ -293,9 +307,9 @@ export function createReplies({
     const isContentSaved = await contentSaver.finish();
     if (call.isCompaction && modelEnd.status === 'done') await tellCompacted(call);
 
-    let isEndSaved = isContentSaved && (await saveEnd(replyId, modelEnd));
-    if (!isEndSaved) isEndSaved = await saveEnd(replyId, notSaved(modelEnd));
-    if (!isEndSaved) lostEnds.set(chatId, { replyId, end: modelEnd, isContentSaved });
+    let isEndSaved = isContentSaved && (await saveEnd(replyId, modelEnd, costSoFarUsd));
+    if (!isEndSaved) isEndSaved = await saveEnd(replyId, notSaved(modelEnd), costSoFarUsd);
+    if (!isEndSaved) lostEnds.set(chatId, { replyId, end: modelEnd, costSoFarUsd, isContentSaved });
 
     const isWhole = isEndSaved && isContentSaved && modelEnd.status === 'done';
     // While the reply still counts as running, so that a shutdown and a delete wait for it.
@@ -377,11 +391,20 @@ export function createReplies({
     }
   }
 
-  async function saveEnd(replyId: string, end: ModelEnd): Promise<boolean> {
+  /** The reply goes on without it, since its end brings the last one again. */
+  async function saveCostSoFar(replyId: string, costUsd: number): Promise<void> {
+    try {
+      await store.saveCostSoFar(replyId, costUsd);
+    } catch (error) {
+      console.error(`The cost so far of a reply could not be saved (${errorKind(error)})`);
+    }
+  }
+
+  async function saveEnd(replyId: string, end: ModelEnd, costSoFarUsd?: number): Promise<boolean> {
     const { status, error, sessionId, totals, contextUse } = end;
     const session = sessionId !== undefined && totals ? { sessionId, totals } : undefined;
     try {
-      await store.finishReply({ replyId, status, error, session, contextUse });
+      await store.finishReply({ replyId, status, error, session, costSoFarUsd, contextUse });
       return true;
     } catch (failure) {
       // An earlier save was stored after all, though its answer did not come.
@@ -482,7 +505,11 @@ export function errorKind(error: unknown): string {
   return 'code' in error ? String(error.code) : error.name;
 }
 
-function isCompactionStep(piece: ModelPiece): boolean {
+function isCostSoFar(piece: ModelPiece): piece is CostSoFar {
+  return typeof piece !== 'string' && piece.kind === 'cost_so_far';
+}
+
+function isCompactionStep(piece: ReplyContent): boolean {
   if (typeof piece === 'string') return false;
   return piece.kind === 'tool_call_started' && piece.name === COMPACTION_NAME;
 }
@@ -521,7 +548,7 @@ function createContentSaver({
   onFailure: () => void;
 }): {
   /** Resolves once a tool call is saved, and at once for text. The next piece has to wait for it. */
-  add: (piece: ModelPiece) => Promise<void>;
+  add: (piece: ReplyContent) => Promise<void>;
   /** False when a save failed. */
   finish: () => Promise<boolean>;
 } {

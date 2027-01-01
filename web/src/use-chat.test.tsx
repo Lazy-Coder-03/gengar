@@ -2749,7 +2749,8 @@ test('coming back during a send to a chat with a decided command reads it after 
 
 /** An ended reply that was asked of Opus. */
 function opusReply(id: string, text: string, costUsd: number): ChatMessage {
-  return { ...reply(id, text, 'done'), model: 'opus', effort: 'high', costUsd };
+  const usage = { inputTokens: 1_000, outputTokens: 500, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  return { ...reply(id, text, 'done'), model: 'opus', effort: 'high', costUsd, usage };
 }
 
 test('figures come with each read', async () => {

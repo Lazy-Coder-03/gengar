@@ -17,6 +17,7 @@ import type {
 import { isProposeTool, LIST_REFUSED } from './meeting-instructions.ts';
 import type { Origin } from './memory.ts';
 import { isRememberTool, MEMORY_REFUSED } from './memory-secrets.ts';
+import { costOfResponse, type ResponseUsage } from './model-prices.ts';
 import { sandboxSettings } from './sandbox.ts';
 
 // Each message reads the whole chat again, so this bounds what one costs. The agent compacts by
@@ -161,8 +162,16 @@ export type ToolCallFinished = {
   result: string;
 };
 
-/** A string is the next part of the reply's text. */
-export type ModelPiece = string | ToolCallStarted | ToolCallFinished;
+/**
+ * What the responses of this reply have cost so far, at the list prices. It counts only for a reply
+ * that ends without totals, which are the agent's own and hold more, such as the checks of auto mode.
+ */
+export type CostSoFar = { kind: 'cost_so_far'; costUsd: number };
+
+/** What the page shows of a reply. A string is the next part of its text. */
+export type ReplyContent = string | ToolCallStarted | ToolCallFinished;
+
+export type ModelPiece = ReplyContent | CostSoFar;
 
 /**
  * Yields the reply's text and tool calls in pieces and returns how it ended. A failure is an end,
@@ -182,6 +191,28 @@ type SeenToolCalls = {
   takenBack: Set<string>;
   /** By the uuid of a message, the calls it started or finished. */
   byMessage: Map<string, string[]>;
+};
+
+/** The responses of the model in one reply, by the id of their message. */
+type SeenResponses = {
+  byId: Map<string, { model: string; usage: ResponseUsage }>;
+  /** The one that is arriving. */
+  newestId?: string;
+};
+
+/** As the API tells it, at the start of a response and at its end. */
+type ToldUsage = {
+  input_tokens: number | null;
+  output_tokens: number;
+  cache_read_input_tokens: number | null;
+  cache_creation_input_tokens: number | null;
+};
+
+const NO_USAGE: ResponseUsage = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
 };
 
 type AgentSettings = {
@@ -253,6 +284,7 @@ export function createAgentModel(input: AgentSettings & { query: typeof queryAge
         takenBack: new Set(),
         byMessage: new Map(),
       };
+      const responses: SeenResponses = { byId: new Map() };
 
       try {
         const messages = input.query({
@@ -308,7 +340,7 @@ export function createAgentModel(input: AgentSettings & { query: typeof queryAge
           if (message.type === 'system' && message.subtype === 'status') {
             compactError = message.compact_error ?? compactError;
           }
-          const pieces = piecesFrom(message, seen);
+          const pieces = [...costSoFar(message, responses), ...piecesFrom(message, seen)];
           if (pieces.length === 0) continue;
           if (usesApiKey) {
             yield* pieces;
@@ -684,6 +716,40 @@ function piecesFrom(message: SDKMessage, seen: SeenToolCalls): ModelPiece[] {
   return text === undefined ? [] : [text];
 }
 
+/**
+ * Read from the stream, because the agent sends an assistant message for each block of a response,
+ * all with the same id and none with the final usage.
+ */
+function costSoFar(message: SDKMessage, responses: SeenResponses): CostSoFar[] {
+  if (message.type !== 'stream_event') return [];
+  const { event } = message;
+  if (event.type === 'message_start') {
+    const { id, model, usage } = event.message;
+    responses.newestId = id;
+    responses.byId.set(id, { model, usage: usageAfter(NO_USAGE, usage) });
+  } else if (event.type === 'message_delta') {
+    const newest = responses.byId.get(responses.newestId ?? '');
+    if (newest === undefined) return [];
+    newest.usage = usageAfter(newest.usage, event.usage);
+  } else {
+    return [];
+  }
+  let costUsd = 0;
+  for (const { model, usage } of responses.byId.values()) costUsd += costOfResponse(model, usage);
+  // Stored, a sum that is no number would close the credit for the whole cycle.
+  return Number.isFinite(costUsd) ? [{ kind: 'cost_so_far', costUsd }] : [];
+}
+
+/** Each figure is the whole one of the response so far. One that is not told stays as it was. */
+function usageAfter(before: ResponseUsage, told: ToldUsage): ResponseUsage {
+  return {
+    inputTokens: told.input_tokens ?? before.inputTokens,
+    outputTokens: told.output_tokens,
+    cacheReadTokens: told.cache_read_input_tokens ?? before.cacheReadTokens,
+    cacheWriteTokens: told.cache_creation_input_tokens ?? before.cacheWriteTokens,
+  };
+}
+
 function topLevelText(message: SDKMessage): string | undefined {
   if (message.type !== 'stream_event' || message.parent_tool_use_id !== null) return undefined;
   const { event } = message;
@@ -935,7 +1001,7 @@ const SCRIPTED_COMPACTION: ModelPiece[] = [
 ];
 
 /** Pieces for the scripted model with every kind of tool call, one of which never finishes. */
-export const SCRIPTED_PIECES_WITH_STEPS: ModelPiece[] = [
+export const SCRIPTED_PIECES_WITH_STEPS: ReplyContent[] = [
   'This ',
   {
     kind: 'tool_call_started',
