@@ -10,6 +10,7 @@ import {
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { showFromStart } from './memory-correction.tsx';
+import { MemoryText } from './memory-text.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import { useTakesLong } from './remembered-line.tsx';
 import { isEnded } from './reminder-row-acts.ts';
@@ -84,7 +85,6 @@ export function ReminderForm(allProps: ReminderFormProps) {
   const buttonsRef = useRef<HTMLDivElement>(null);
   // When the buttons came, or a sentence moved them.
   const buttonsMovedAtRef = useRef(Number.NEGATIVE_INFINITY);
-  const isBesideOtherText = reminder?.madeBesideOtherText === true;
   const hasProblem = hasLoginEnded || problem !== undefined;
 
   useEffect(() => {
@@ -205,7 +205,7 @@ export function ReminderForm(allProps: ReminderFormProps) {
           ref={wordsRef}
           className="reminder-form-field"
           type="text"
-          aria-describedby={isBesideOtherText ? `${id}-beside` : undefined}
+          aria-describedby={reminder?.madeBesideOtherText ? `${id}-beside` : undefined}
           required
           maxLength={200}
           dir="auto"
@@ -215,10 +215,15 @@ export function ReminderForm(allProps: ReminderFormProps) {
           readOnly={isSaving}
           onChange={(event) => touch({ words: event.target.value })}
         />
-        {isBesideOtherText && (
-          <p id={`${id}-beside`} className="reminder-form-hint">
-            Set beside text that is not yours. {saveWord} says that the words are right.
-          </p>
+        {reminder?.madeBesideOtherText && (
+          <div id={`${id}-beside`} className="reminder-form-hint">
+            <p>Set beside text that is not yours. Its words are:</p>
+            {/* The field shows a part of long words, and no code for a hidden character. */}
+            <p className="reminder-form-stored-words">
+              <MemoryText text={reminder.words} />
+            </p>
+            <p>{saveWord} says that the words are right.</p>
+          </div>
         )}
       </div>
       <div className="reminder-form-part">

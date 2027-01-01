@@ -211,12 +211,17 @@ test.each<[string, Partial<Reminder>, string, string]>([
   ['Edit', {}, 'Edit', 'Save changes'],
   ['Set again', { state: 'deleted', goneOnWords: 'Soon' }, 'Set again', 'Set reminder'],
 ])('the form says what saving does to the mark: %s', async (_name, changes, act, saveWord) => {
-  const sentence = `Set beside text that is not yours. ${saveWord} says that the words are right.`;
-  await open([{ ...plants, ...changes, madeBesideOtherText: true }]);
-  await press(button('Water the plants'));
+  const words = `Water the plants ${'by the far window '.repeat(9)}\u202Etoday`;
+  await open([{ ...plants, ...changes, words, madeBesideOtherText: true }]);
+  await press(button(words.replace('\u202E', '[U+202E]')));
   await pass(400);
   await press(button(act));
-  expect(field('What').getAttribute('aria-describedby')).toBe(screen.getByText(sentence).id);
+  const hint = document.getElementById(field('What').getAttribute('aria-describedby') ?? '');
+  expect(Array.from(hint?.children ?? [], ({ textContent }) => textContent)).toEqual([
+    'Set beside text that is not yours. Its words are:',
+    words.replace('\u202E', '[U+202E]'),
+    `${saveWord} says that the words are right.`,
+  ]);
 });
 
 test('a form of words that are the owner’s has no such line', async () => {

@@ -209,6 +209,27 @@ for (const { width, height, textSize } of WIDTHS) {
   });
 }
 
+for (const width of [320, 390, 1280]) {
+  test(`the form shows long words to check whole at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const words = `${'W'.repeat(100)} ${'by the far window '.repeat(5)}`.trim();
+    const reminders = [{ ...COMING, id: '1', words, madeBesideOtherText: true }];
+    await page.route('**/api/reminders', (route) =>
+      route.fulfill({ json: { nowWords: 'Thu 31 Dec 2026, 18:04', reminders } }),
+    );
+    await page.goto('/reminders/1');
+    const edit = region(page).getByRole('button', { name: 'Edit' });
+    await expect(edit).toBeVisible();
+    await waitForPause(page);
+    await edit.click();
+    const stored = page.getByRole('form', { name: 'Edit reminder' }).getByText(words);
+    await expect(stored).toBeInViewport({ ratio: 1 });
+    expect(await cutIn(stored)).toBeLessThanOrEqual(1);
+    expect(await cutIn(page.locator('.reminder-form-stored-words'))).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  });
+}
+
 test('on a low page a refusal comes into sight', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 300 });
   await answerReminders(page, 1);
