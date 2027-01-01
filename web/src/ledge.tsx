@@ -3,6 +3,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -89,6 +90,7 @@ export function Ledge(props: LedgeProps) {
   const placeholder = takesNothing ? TAKES_NOTHING : PLACEHOLDER;
   const fieldId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
+  const firstFocus = useCaretAtEnd();
   const takesFiles = files !== undefined;
   const scroll = useSharedScroll({ chatKey, chosen, text, takesFiles, field });
   const shownChatKey = useRef(chatKey);
@@ -214,6 +216,7 @@ export function Ledge(props: LedgeProps) {
                 readOnly={phase === 'sending' || takesNothing}
                 onChange={(event) => props.onTextChange(event.target.value)}
                 onKeyDown={pressKey}
+                {...firstFocus}
                 onPaste={pasteFiles}
                 onScroll={scroll.noteView}
                 aria-autocomplete={commandList && 'list'}
@@ -249,6 +252,30 @@ export function Ledge(props: LedgeProps) {
       </div>
     </form>
   );
+}
+
+/**
+ * A field that is drawn with words in it has its caret before them, and the next words would land
+ * there. The first focus puts it after them, in sight, unless a press put it somewhere. Not as the
+ * field is drawn: in Safari the focus goes where a selection is set.
+ */
+function useCaretAtEnd() {
+  const isCaretPut = useRef(false);
+  return {
+    onPointerDown() {
+      isCaretPut.current = true;
+    },
+    // A finger that scrolls the words puts no caret.
+    onPointerCancel({ target }: PointerEvent<HTMLTextAreaElement>) {
+      if (document.activeElement !== target) isCaretPut.current = false;
+    },
+    onFocus({ target }: FocusEvent<HTMLTextAreaElement>) {
+      if (isCaretPut.current) return;
+      isCaretPut.current = true;
+      target.setSelectionRange(target.value.length, target.value.length);
+      target.scrollTop = target.scrollHeight;
+    },
+  };
 }
 
 type SharedScrollParts = {

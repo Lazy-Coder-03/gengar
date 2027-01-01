@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- When you go back to a chat by keyboard, what you type goes on after the message you had begun, not before its first word (#566).
+
 ## 0.9.0 (2027-01-01)
 
 - On a phone, a tap on a notification no longer moves the button out of sight that leads back to a new reminder you were typing (#552).
