@@ -65,7 +65,7 @@
   min-width: 0;
 }
 
-.reminder-form-zone {
+.reminder-form-hint {
   margin: var(--space-8) 0 0;
   color: var(--color-text-muted);
 }

@@ -131,7 +131,7 @@ const COLUMNS = `id, words, to_char(day, 'YYYY-MM-DD') as day,
   paused_at as "pausedAt", ended_at as "endedAt",
   made_beside_other_text as "madeBesideOtherText"`;
 
-// The form of the page shows the words whole, so whoever saves it has them in sight.
+// The form of the page holds the words and says that saving confirms them.
 const WORDS_FROM_PAGE = 'words = $2, made_beside_other_text = false';
 // The agent can change a time without the words. On the right, `words` is still the stored text.
 const WORDS_FROM_AGENT =
