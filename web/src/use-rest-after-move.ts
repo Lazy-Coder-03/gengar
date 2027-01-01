@@ -1,0 +1,57 @@
+import { type MouseEvent, type RefObject, useLayoutEffect, useRef } from 'react';
+import { isPressTooSoonAfter } from './press-pause.ts';
+
+/** How far under the top of the region's contents each link and button stands. */
+type Places = Map<string, number>;
+
+/**
+ * For what scrolls and is read anew while it is open. When a read has moved a link or a button, or
+ * taken it away, a press was aimed at what stood there before. So for a moment only what kept its
+ * place answers. Gives the handler for the clicks in the region, before they arrive.
+ */
+export function useRestAfterMove(regionRef: RefObject<HTMLElement | null>) {
+  const places = useRef<Places>(new Map());
+  const movedAt = useRef(Number.NEGATIVE_INFINITY);
+  const keptPlace = useRef(new Set<string>());
+
+  // After each render, since any of them can bring what was read.
+  useLayoutEffect(() => {
+    if (!regionRef.current) return;
+    const before = places.current;
+    places.current = placesIn(regionRef.current);
+    const kept = [...before].filter(([name, top]) => places.current.get(name) === top);
+    if (kept.length === before.size) return;
+    movedAt.current = performance.now();
+    keptPlace.current = new Set(kept.map(([name]) => name));
+  });
+
+  return (event: MouseEvent) => {
+    const pressed = (event.target as Element).closest('a, button');
+    if (
+      pressed &&
+      isPressTooSoonAfter(movedAt.current) &&
+      !keptPlace.current.has(nameOf(pressed))
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    // What the press itself moves is no news of the next read.
+    requestAnimationFrame(() => {
+      if (regionRef.current) places.current = placesIn(regionRef.current);
+    });
+  };
+}
+
+function placesIn(region: HTMLElement): Places {
+  const top = region.getBoundingClientRect().top - region.scrollTop;
+  const pressable = [...region.querySelectorAll('a, button')];
+  return new Map(
+    pressable.map((one) => [nameOf(one), Math.round(one.getBoundingClientRect().top - top)]),
+  );
+}
+
+/** A run keeps its address while its words change. */
+function nameOf(pressable: Element): string {
+  return pressable.getAttribute('href') ?? pressable.textContent ?? '';
+}

@@ -2,7 +2,6 @@ import { type MouseEvent, useLayoutEffect, useRef } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import type { RunRow, RunsList } from './loops-types.ts';
 import { MemoryText } from './memory-text.tsx';
-import { isPressTooSoonAfter } from './press-pause.ts';
 import './loop-runs-list.css';
 
 type LoopRunsListProps = {
@@ -17,14 +16,13 @@ type LoopRunsListProps = {
 /** The runs of a loop, newest first, each a link with a row of its own. */
 export function LoopRunsList(props: LoopRunsListProps) {
   const { loopId, runs, isReadingMore, hasFailedToReadMore, onReadMore, onOpen } = props;
-  const refusePressTooSoon = useRestAfterRowsChange(runs.runs.length);
   const { listRef, noteMorePressed } = useFocusAfterOlderRuns(runs);
 
   function open(event: MouseEvent, runId: string) {
     // These ask the browser itself for a new tab or window.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (!refusePressTooSoon()) onOpen(runId);
+    onOpen(runId);
   }
 
   function readMore() {
@@ -93,20 +91,6 @@ function Row({ loopId, run, onOpen }: RowProps) {
       </span>
     </a>
   );
-}
-
-/** Rows that come or go move what a finger was about to press, so for a moment no row answers. */
-function useRestAfterRowsChange(count: number) {
-  const drawnCount = useRef(count);
-  const changedAt = useRef(Number.NEGATIVE_INFINITY);
-
-  useLayoutEffect(() => {
-    if (drawnCount.current === count) return;
-    drawnCount.current = count;
-    changedAt.current = performance.now();
-  }, [count]);
-
-  return () => isPressTooSoonAfter(changedAt.current);
 }
 
 /** After the last older runs came, Show 100 more is gone, and the first of them gets its focus. */

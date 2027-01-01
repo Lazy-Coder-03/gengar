@@ -80,6 +80,11 @@ function region(page: Page) {
   return page.locator('main').getByRole('group', { name: 'Loop' });
 }
 
+/** The pause after what was read has moved the rows. */
+async function waitForPause(page: Page) {
+  await page.waitForTimeout(500);
+}
+
 /** As the text size of the browser's settings does it: every size of the page is in rem. */
 async function setTextSize(page: Page, size: string) {
   await page.evaluate((value) => {
@@ -143,6 +148,7 @@ for (const { width, height, textSize } of WIDTHS) {
     );
     expect((await boxOf(task)).height).toBeCloseTo(6 * lineHeight, 0);
     const showAll = region(page).getByRole('button', { name: 'Show all of it' });
+    await waitForPause(page);
     await showAll.click();
     await expect(showAll).toHaveCount(0);
     await expect(task).toBeFocused();
@@ -186,6 +192,7 @@ test('what it said last', async ({ page }) => {
   await page.goto(LOOP);
   await expect(region(page).getByRole('heading', { name: 'What it said last' })).toBeVisible();
   await expect(region(page).getByText(SAID).first()).toBeVisible();
+  await waitForPause(page);
   await region(page).getByRole('button', { name: 'Read it' }).click();
   await expect(page).toHaveURL('/loops/3/9');
 });
@@ -258,6 +265,7 @@ test('show 100 more', async ({ page }) => {
   await expect(region(page).getByRole('link')).toHaveCount(100);
   const more = region(page).getByRole('button', { name: 'Show 100 more' });
   const asked = page.waitForRequest('**/api/loops/3/runs?before=801');
+  await waitForPause(page);
   await more.click();
   await asked;
   await expect(region(page).getByRole('link')).toHaveCount(200);
@@ -265,6 +273,48 @@ test('show 100 more', async ({ page }) => {
   // The button is gone, and the focus is on the first of the runs that it brought.
   await expect(region(page).getByRole('link').nth(100)).toBeFocused();
   expect(await faults(page)).toEqual([]);
+});
+
+test('a press just after a read has moved the rows opens no run', async ({ page }) => {
+  const quiet = { ...waits, state: 'coming_up', stateLine: 'Next run Fri 1 Jan 2027, 12:00' };
+  let loop: object = { ...quiet, waitingRunId: null, saidLast: null };
+  await page.route('**/api/loops/**', (route) => {
+    const isRuns = new URL(route.request().url()).pathname === '/api/loops/3/runs';
+    return route.fulfill({ json: isRuns ? { runs: runRows(900, 30), hasMore: false } : { loop } });
+  });
+  // Tall enough that nothing is scrolled: below the top, Chrome itself holds the rows in place.
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 390, height: 1600 });
+  await page.goto(LOOP);
+  const aimed = region(page).getByRole('link').nth(8);
+  await expect(aimed).toBeInViewport();
+  const { x, y, height } = await boxOf(aimed);
+  // The press comes in the frame in which the words of the last run stand above the rows.
+  await region(page).evaluate(
+    (scroller, place) => {
+      const pressed = new Promise((resolve) => {
+        const watcher = new MutationObserver(() => {
+          if (!scroller.textContent?.includes('What it said last')) return;
+          watcher.disconnect();
+          const under = document.elementFromPoint(place.x, place.y)?.closest('a');
+          under?.click();
+          resolve(under?.getAttribute('href'));
+        });
+        watcher.observe(scroller, { childList: true, subtree: true });
+      });
+      Reflect.set(window, 'pressed', pressed);
+    },
+    { x: x + 20, y: y + height / 2 },
+  );
+  loop = { ...quiet, waitingRunId: null };
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  // Another run than the one that was aimed at.
+  const pressed = await page.evaluate(() => Reflect.get(window, 'pressed'));
+  expect(pressed).toMatch(/^\/loops\/3\/\d+$/);
+  expect(pressed).not.toBe(`${LOOP}/892`);
+  await waitForPause(page);
+  await expect(page).toHaveURL(LOOP);
+  await aimed.click();
+  await expect(page).toHaveURL(`${LOOP}/892`);
 });
 
 test('skip link and focus', async ({ page }) => {

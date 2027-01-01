@@ -9,6 +9,7 @@ import { MemoryText } from './memory-text.tsx';
 import { modelName } from './model-choice.ts';
 import { useOneLoop } from './one-loop-read.ts';
 import type { StatusLineWords } from './one-memory.tsx';
+import { useRestAfterMove } from './use-rest-after-move.ts';
 // The page has the build of one memory, in what scrolls on the memories page.
 import './memories-page.css';
 import './one-memory.css';
@@ -41,6 +42,7 @@ export function OneLoop(props: OneLoopProps) {
   // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
   useTellWhenWaitingBegins(loop, { say, takeBack });
+  const refusePressTooSoon = useRestAfterMove(regionRef);
 
   const isLoginEnded = hasLoginEnded || problem === 'login-ended' || runsProblem === 'login-ended';
 
@@ -94,7 +96,14 @@ export function OneLoop(props: OneLoopProps) {
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the fields of a form
-    <div ref={regionRef} className="memories-page" role="group" aria-label="Loop" tabIndex={-1}>
+    <div
+      ref={regionRef}
+      className="memories-page"
+      role="group"
+      aria-label="Loop"
+      tabIndex={-1}
+      onClickCapture={refusePressTooSoon}
+    >
       <div className="one-memory one-loop">
         <button ref={allRef} type="button" className="one-memory-all" onClick={props.onOpenLoops}>
           All loops
