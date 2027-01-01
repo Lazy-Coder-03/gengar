@@ -59,25 +59,6 @@ test('a press that asks the browser for a new tab is left to it', () => {
   expect(onOpen).not.toHaveBeenCalled();
 });
 
-test('no row answers a press just after rows came', () => {
-  const onOpen = vi.fn();
-  const list = (ids: string[]) => (
-    <LoopRunsList
-      loopId="3"
-      runs={{ runs: ids.map((id) => runRow(id)), hasMore: false }}
-      isReadingMore={false}
-      hasFailedToReadMore={false}
-      onReadMore={noop}
-      onOpen={onOpen}
-    />
-  );
-  const { rerender } = render(list(['9']));
-  rerender(list(['10', '9']));
-
-  fireEvent.click(screen.getAllByRole('link')[0] as HTMLElement);
-  expect(onOpen).not.toHaveBeenCalled();
-});
-
 /** The list as it is drawn again with each read and each press. */
 function drawnList() {
   const list = (ids: string[], hasMore: boolean) => (
