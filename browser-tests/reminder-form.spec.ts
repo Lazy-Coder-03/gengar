@@ -27,6 +27,17 @@ const WIDTHS = [
   { width: 320, height: 640, textSize: '200%' },
 ];
 
+/** A day as its field takes it and as the server writes it. Sunday is 0, and lies 8 to 14 days ahead. */
+function comingDay(daysAfterSunday: number) {
+  const day = new Date();
+  day.setUTCDate(day.getUTCDate() + 14 - day.getUTCDay() + daysAfterSunday);
+  const [weekday, date, month, year] = day.toUTCString().split(/,? /);
+  return {
+    value: day.toISOString().slice(0, 10),
+    words: `${weekday} ${Number(date)} ${month} ${year}`,
+  };
+}
+
 /** What scrolls under the bar. */
 function region(page: Page) {
   return page.locator('main').getByRole('group', { name: 'Reminders' });
@@ -366,10 +377,12 @@ test('a refusal that comes after Back stands whole under the list', async ({ pag
 
 test('a reminder is made, deleted and brought back on the server itself', async ({ page }) => {
   const words = `Repot the fern ${randomUUID().slice(0, 8)}`;
+  const sunday = comingDay(0);
+  const monday = comingDay(1);
   await openByLink(page);
   await openForm(page);
   await field(page, 'What').fill(words);
-  await field(page, 'Day').fill('2027-03-07');
+  await field(page, 'Day').fill(sunday.value);
   await field(page, 'Time').fill('09:30');
   await field(page, 'Repeat').selectOption('Every week');
   await expect(page.getByRole('checkbox', { name: 'Sunday' })).toBeChecked();
@@ -378,7 +391,7 @@ test('a reminder is made, deleted and brought back on the server itself', async 
   const row = region(page).getByRole('listitem').filter({ hasText: words });
   await expect(row).toContainText('Every Monday and Sunday at 09:30');
   await expect(page.locator('.frame > [role="status"]')).toHaveText(
-    `Reminder set: ${words}, Sun 7 Mar 2027, 09:30`,
+    `Reminder set: ${words}, ${sunday.words}, 09:30`,
   );
   const opener = row.getByRole('button', { name: words });
   await expect(opener).toBeFocused();
@@ -396,10 +409,10 @@ test('a reminder is made, deleted and brought back on the server itself', async 
   await waitForPause(page);
   await page.getByRole('button', { name: 'Set reminder' }).click();
   await expect(page.getByRole('alert')).toContainText('Not saved');
-  await field(page, 'Day').fill('2027-03-08');
+  await field(page, 'Day').fill(monday.value);
   await waitForPause(page);
   await page.getByRole('button', { name: 'Set reminder' }).click();
-  await expect(row).toContainText('Mon 8 Mar 2027, 09:30');
+  await expect(row).toContainText(`${monday.words}, 09:30`);
 
   await waitForPause(page);
   await row.getByRole('button', { name: 'Delete' }).click();
