@@ -34,11 +34,13 @@ export function useArrival({ regionRef, place, markedId, list, isAnswered }: Arr
   }, [regionRef, list, place, isAnswered, markedId]);
 }
 
-/** Right under the bar, or under a notice that stays in sight. */
+/** Right under the bar, or under what stays in sight there: a notice, and the way to a laid aside form. */
 function bringToTop(row: HTMLElement, region: HTMLElement) {
-  const notice = region.querySelector('.all-memories-notice');
-  const staysInSight = notice !== null && getComputedStyle(notice).position === 'sticky';
-  const roomOver = staysInSight ? notice.getBoundingClientRect().height : 0;
+  let roomOver = 0;
+  for (const part of region.querySelectorAll('.all-memories-notice, .reminders-page-row')) {
+    if (getComputedStyle(part).position === 'sticky')
+      roomOver += part.getBoundingClientRect().height;
+  }
   // The page keys keep the room that the stylesheet gives them.
   region.style.scrollPaddingTop = `${roomOver}px`;
   row.scrollIntoView({ block: 'start' });

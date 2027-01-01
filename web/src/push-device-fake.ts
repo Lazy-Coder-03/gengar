@@ -16,10 +16,7 @@ export function installPushBrowser({
   function subscribe(publicKey: string): PushSubscription {
     count += 1;
     const endpoint = `https://push.example/${count}`;
-    const bytes = Uint8Array.from(
-      atob(publicKey.replaceAll('-', '+').replaceAll('_', '/')),
-      (one) => one.charCodeAt(0),
-    );
+    const bytes = bytesOf(publicKey);
     const keys = { p256dh: `key-${count}`, auth: `auth-${count}` };
     const made = {
       endpoint,
@@ -42,7 +39,13 @@ export function installPushBrowser({
       }: {
         userVisibleOnly: boolean;
         applicationServerKey: string;
-      }) => subscribe(applicationServerKey),
+      }) => {
+        const key = current?.options.applicationServerKey;
+        if (!current || !key) return subscribe(applicationServerKey);
+        // A browser has one subscription, and makes none with another key beside it.
+        if (isSameKey(key, applicationServerKey)) return current;
+        throw new DOMException('There is one with another key', 'InvalidStateError');
+      },
     ),
   };
   const showNotification = vi.fn(async (_title: string, _options: object) => {});
@@ -60,6 +63,16 @@ export function installPushBrowser({
     }),
   };
   vi.stubGlobal('Notification', Notification);
+  // One after the other, as the browser gives a lock to its tabs.
+  let lastInTurn: Promise<unknown> = Promise.resolve();
+  const locks = {
+    request: vi.fn((_name: string, work: () => Promise<unknown>) => {
+      const done = lastInTurn.then(work);
+      lastInTurn = done.catch(() => undefined);
+      return done;
+    }),
+  };
+  Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
   vi.stubGlobal('PushManager', class {});
   Object.defineProperty(navigator, 'serviceWorker', { value: serviceWorker, configurable: true });
   return {
@@ -73,9 +86,18 @@ export function installPushBrowser({
   };
 }
 
+function bytesOf(publicKey: string) {
+  const text = atob(publicKey.replaceAll('-', '+').replaceAll('_', '/'));
+  return Uint8Array.from(text, (one) => one.charCodeAt(0));
+}
+
+function isSameKey(key: ArrayBuffer, publicKey: string) {
+  return new Uint8Array(key).toString() === bytesOf(publicKey).toString();
+}
+
 export function removePushBrowser() {
   vi.unstubAllGlobals();
-  for (const name of ['serviceWorker', 'userAgent', 'maxTouchPoints']) {
+  for (const name of ['serviceWorker', 'locks', 'userAgent', 'maxTouchPoints']) {
     Reflect.deleteProperty(navigator, name);
   }
 }

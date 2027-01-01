@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './page-test.ts';
 
 // The small browser that Playwright takes without a window shows no notification, and the whole one,
@@ -197,6 +197,66 @@ test('a tap over an open form shows the row, and the form comes back with its te
   await expect(opener).toBeFocused();
   await expect(page).toHaveURL(/\/reminders$/);
 });
+
+for (const { width, height, textSize } of [
+  { width: 390, height: 844, textSize: '100%' },
+  { width: 320, height: 640, textSize: '200%' },
+  { width: 1280, height: 800, textSize: '100%' },
+]) {
+  test(`the button of a form laid aside stays in sight, ${width} px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await answerReminders(page);
+    await openWithWorker(page, '/reminders');
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    await page.waitForTimeout(500);
+    await region(page).getByRole('button', { name: 'New reminder' }).click();
+    await page.getByLabel('What', { exact: true }).fill('Repot the fern');
+    await tap(page, '/reminders/20');
+    const row = region(page).getByRole('listitem').filter({ hasText: 'Bill 20.' });
+    await expect(row).toBeFocused();
+    const button = region(page).getByRole('button', { name: 'Go on with the new reminder' });
+
+    /** In this order from the top, whole, and none over another. */
+    async function expectUnderEachOther(...parts: Locator[]) {
+      let end = Number.NEGATIVE_INFINITY;
+      for (const one of parts) {
+        await expect(one).toBeInViewport({ ratio: 1 });
+        const box = await one.boundingBox();
+        expect(box?.y).toBeGreaterThanOrEqual(end);
+        end = (box?.y ?? 0) + (box?.height ?? 0);
+      }
+    }
+    await expectUnderEachOther(button, row.getByText('Bill 20.'));
+    // Its words end where the rows do, also on two lines.
+    const wordsEnd = await button.evaluate((element) => {
+      const words = document.createRange();
+      words.selectNodeContents(element);
+      return words.getBoundingClientRect().right;
+    });
+    const rowBox = await row.boundingBox();
+    expect(Math.abs(wordsEnd - (rowBox?.x ?? 0) - (rowBox?.width ?? 0))).toBeLessThanOrEqual(1);
+
+    // Backwards with the keyboard no row ends under it.
+    await row.getByRole('button').first().focus();
+    for (let step = 0; step < 12; step += 1) await page.keyboard.press('Shift+Tab');
+    await expectUnderEachOther(button, page.locator('.reminder-row-opener:focus'));
+
+    await page.route('**/api/reminders', (route) => route.fulfill({ status: 500 }));
+    await page.evaluate(() => void window.dispatchEvent(new Event('focus')));
+    const failed = region(page).getByText('The reminders did not load.');
+    await expect(failed).toBeAttached();
+    await tap(page, '/reminders/30');
+    const next = region(page).getByRole('listitem').filter({ hasText: 'Bill 30.' });
+    await expect(next).toBeFocused();
+    // With large text on a small screen the notice scrolls away, as without the button.
+    if (width === 320) await expectUnderEachOther(button, next.getByText('Bill 30.'));
+    else await expectUnderEachOther(button, failed, next.getByText('Bill 30.'));
+    await button.click();
+    await expect(page.getByLabel('What', { exact: true })).toHaveValue('Repot the fern');
+  });
+}
 
 test('a save that fails after a tap is told under the list, and the form keeps its text', async ({
   page,

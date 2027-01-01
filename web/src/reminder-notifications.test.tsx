@@ -900,3 +900,106 @@ test('a press on the line, or after it has gone, can come too soon', async () =>
   await passPause();
   expect(api.setHideWords).toHaveBeenCalledOnce();
 });
+
+test('a browser without push has no locks, and a press waits for the look before it all the same', async () => {
+  await open();
+  const before = await api.readPush();
+  const { promise, resolve } = Promise.withResolvers<typeof before>();
+  api.readPush.mockReturnValueOnce(promise);
+  await look();
+  await press(checkbox());
+  expect(api.setHideWords).not.toHaveBeenCalled();
+  serverSays({ hideWords: true });
+  resolve(before);
+  await passPause();
+  expect(api.setHideWords).toHaveBeenCalledOnce();
+  expect(checkbox().checked).toBe(true);
+});
+
+test.each([
+  [1, 'Notifications are still set for 1 device, which can be this one from before.'],
+  [3, 'Notifications are still set for 3 devices, which can include this one from before.'],
+])(
+  'a device that lost its permission does not count itself as another: %i on',
+  async (on, words) => {
+    const { browser } = await turnOnHere();
+    browser.Notification.permission = 'denied';
+    serverSays({ devicesOn: on });
+    await look();
+    expect(screen.getByText(BLOCKED)).toBeDefined();
+    expect(screen.getByText(words)).toBeDefined();
+    await press(lineButton('Leave off'));
+    expect(screen.getByText(words)).toBeDefined();
+    cleanup();
+    await open();
+    expect(screen.getByText(words)).toBeDefined();
+    expect(screen.queryByText(OFF_HERE)).toBeNull();
+
+    serverSays({ devicesOn: 0 });
+    await press(button('Turn off on the others'));
+    expect(api.turnOffAll).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/^Notifications are still set/)).toBeNull();
+  },
+);
+
+test('a device that was turned off here calls the others others', async () => {
+  await turnOnHere();
+  serverSays({ devicesOn: 1 });
+  await press(button('Turn off'));
+  expect(screen.getByText('Notifications are on for 1 other device.')).toBeDefined();
+});
+
+test('a device that was left off says it again once it was on again', async () => {
+  await turnOnHere();
+  await findItOff();
+  await press(lineButton('Leave off'));
+  api.turnOnDevice.mockResolvedValue(saved);
+  serverSays({ devicesOn: 2 });
+  await press(button('Turn on notifications'));
+  expect(screen.getByText('Notifications are on for 2 devices.')).toBeDefined();
+  await findItOff();
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+});
+
+test('after a press the server says how many are on, and that the login has ended', async () => {
+  deviceIsOn(3);
+  await open();
+  // Another one went on meanwhile, which the page cannot work out itself.
+  serverSays({ devicesOn: 2 });
+  await press(button('Turn off on the others'));
+  expect(screen.getByText('Notifications are on for 2 devices.')).toBeDefined();
+
+  api.readPush.mockResolvedValue(loginEnded);
+  expect(onLoginEnded).not.toHaveBeenCalled();
+  await press(button('Turn off on the others'));
+  expect(onLoginEnded).toHaveBeenCalledOnce();
+});
+
+test('a press waits for the look before it, which would put the device back', async () => {
+  const browser = deviceIsOn();
+  await open();
+  const { promise, resolve } = Promise.withResolvers<typeof saved>();
+  const atServer = new Set([browser.subscription()?.endpoint]);
+  api.turnOnDevice.mockImplementationOnce(async ({ endpoint }) => {
+    await promise;
+    atServer.add(endpoint);
+    return saved;
+  });
+  api.turnOffDevice.mockImplementationOnce(async (endpoint) => {
+    atServer.delete(endpoint);
+    return saved;
+  });
+  await look();
+  await press(button('Turn off'));
+  resolve(saved);
+  await passPause();
+  expect(screen.getByText(OFF)).toBeDefined();
+  expect(atServer.size).toBe(0);
+});
+
+test('while this device is on, no line says that none is, whatever the count was', async () => {
+  deviceIsOn(0);
+  await open();
+  expect(screen.getByText(ON)).toBeDefined();
+  expect(screen.queryByText(NO_DEVICE)).toBeNull();
+});

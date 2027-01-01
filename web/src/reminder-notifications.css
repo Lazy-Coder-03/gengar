@@ -15,6 +15,7 @@
 .reminder-notifications .reminder-row-act {
   display: inline-grid;
   align-content: center;
+  align-items: center;
   justify-items: center;
   /* Room for the ring at the edge of the view. */
   scroll-margin-block: var(--space-8);

@@ -75,7 +75,8 @@ export function RemindersPage(props: RemindersPageProps) {
   const isFormOpen = formInSight !== undefined;
   // While the list shows, each of them is one that a tap laid aside.
   const formKeys = forms.map(({ key }) => key);
-  const wordOfNew = formKeys.includes('new') ? 'Go on with the new reminder' : 'New reminder';
+  const isNewLaidAside = formKeys.includes('new');
+  const wordOfNew = isNewLaidAside ? 'Go on with the new reminder' : 'New reminder';
 
   useLayoutEffect(() => {
     if (isFormOpen && regionRef.current) regionRef.current.scrollTop = 0;
@@ -210,6 +211,25 @@ export function RemindersPage(props: RemindersPageProps) {
     (region.querySelector<HTMLElement>('.reminders-page-new') ?? region).focus();
   }, [isListEmpty]);
 
+  // It stands at one of two places, and with the key its button keeps the focus from one to the other.
+  const newReminder = list && list.reminders.length > 0 && (
+    <div
+      key="new"
+      className="all-memories-row reminders-page-row"
+      data-stays={isNewLaidAside || undefined}
+    >
+      {/* It has the build of the export of the memories. */}
+      <button
+        type="button"
+        className="all-memories-export reminders-page-new"
+        onClick={() => openForm()}
+        onKeyDown={ignoreHeldEnter}
+      >
+        {wordOfNew}
+      </button>
+    </div>
+  );
+
   return (
     <>
       {/* The focus on what scrolls lets the page keys scroll it. */}
@@ -248,6 +268,8 @@ export function RemindersPage(props: RemindersPageProps) {
         ))}
         {!formInSight && (
           <div className="all-memories">
+            {/* While it stays in sight it stands over the notice, whose height nobody knows. */}
+            {isNewLaidAside && newReminder}
             {shownProblem && (
               <div className="all-memories-notice">
                 {shownProblem === 'login-ended' ? (
@@ -257,19 +279,7 @@ export function RemindersPage(props: RemindersPageProps) {
                 )}
               </div>
             )}
-            {list && list.reminders.length > 0 && (
-              <div className="all-memories-row">
-                {/* It has the build of the export of the memories. */}
-                <button
-                  type="button"
-                  className="all-memories-export reminders-page-new"
-                  onClick={() => openForm()}
-                  onKeyDown={ignoreHeldEnter}
-                >
-                  {wordOfNew}
-                </button>
-              </div>
-            )}
+            {!isNewLaidAside && newReminder}
             {isChangedWithoutRow ? (
               <p className="chat-list-failure-line reminders-page-gone" role="alert">
                 <AlertMark />
