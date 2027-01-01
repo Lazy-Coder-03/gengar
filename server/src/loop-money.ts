@@ -4,7 +4,8 @@ import { inTransaction } from './database.ts';
 import type { LoopRefusal } from './loops.ts';
 
 const MONEY_LOCK = 4312;
-const LEAST_BUDGET_USD = 0.01;
+/** A limit with less than this left is reached. */
+export const LEAST_BUDGET_USD = 0.01;
 
 export type Reserve =
   /** All that is left, for the caller to store in `reserved_usd` of the run. */
@@ -31,12 +32,12 @@ export type LoopMoney = {
  * The paid calls of the month from $1 up to $2. One query reads all its sums from this, since the
  * removal of a run moves its costs from `messages` to `side_calls`, where `loop_run` marks them.
  */
-const WITH_PAID_CALLS = `with paid_calls as (
-  select messages.cost_usd, loop_id, loop_id is not null as is_of_a_run
+export const WITH_PAID_CALLS = `with paid_calls as (
+  select messages.cost_usd, finished_at, loop_id, loop_id is not null as is_of_a_run
   from messages join chats on chats.id = chat_id
   where finished_at >= $1 and finished_at < $2
   union all
-  select side_calls.cost_usd, loop_id, loop_id is not null or kind = 'loop_run'
+  select side_calls.cost_usd, finished_at, loop_id, loop_id is not null or kind = 'loop_run'
   from side_calls left join chats on chats.id = chat_id
   where finished_at >= $1 and finished_at < $2
 )`;
