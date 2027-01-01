@@ -63,6 +63,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
     '0021_reminders.sql',
+    '0022_loops.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
@@ -74,6 +75,9 @@ databaseTest('migrations apply once on an empty database', async () => {
     'files',
     'first_meeting',
     'forgotten_memory_messages',
+    'loop_runs',
+    'loop_settings',
+    'loops',
     'meeting_lists',
     'memories',
     'memory_events',
@@ -91,7 +95,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     'tool_calls',
   ]);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(21);
+  expect(recorded).toHaveLength(22);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -126,6 +130,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
     '0021_reminders.sql',
+    '0022_loops.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -138,6 +143,7 @@ databaseTest('the session columns are added to chats that already exist', async 
       has_other_text: true,
       is_first_meeting: false,
       meeting_finished_at: null,
+      loop_id: null,
       title: null,
       input_tokens: '0',
       output_tokens: '0',
@@ -188,6 +194,7 @@ databaseTest('new columns are added to tool calls that already exist', async () 
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
     '0021_reminders.sql',
+    '0022_loops.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
   const added = { text_position: 0, call_id: null };
@@ -219,6 +226,7 @@ databaseTest(
       '0019_first_meeting.sql',
       '0020_point_of_a_save.sql',
       '0021_reminders.sql',
+      '0022_loops.sql',
     ]);
     expect((await pool.query('select * from memory_events')).rows).toEqual(before.rows);
     expect((await pool.query('select * from forgotten_memory_messages')).rows).toEqual([]);
@@ -253,6 +261,7 @@ databaseTest('a command that already waits is kept, and a new one can wait for c
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
     '0021_reminders.sql',
+    '0022_loops.sql',
   ]);
   const after = await pool.query('select * from commands');
   expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, chat_had_read_code: false })));
@@ -331,6 +340,7 @@ databaseTest('each stored fact becomes a memory with its own text and date', asy
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
     '0021_reminders.sql',
+    '0022_loops.sql',
   ]);
   const memories = await pool.query(
     `select text, created_at, kind, subjects, search_words, ends_on, is_pinned, pin_suggested_at,
@@ -415,6 +425,7 @@ databaseTest('a fact that is being stored when the migration starts becomes a me
       '0019_first_meeting.sql',
       '0020_point_of_a_save.sql',
       '0021_reminders.sql',
+      '0022_loops.sql',
     ]);
   } finally {
     writer.release(true);
@@ -455,6 +466,7 @@ databaseTest('a fault after the copy keeps the facts and leaves no memory', asyn
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
     '0021_reminders.sql',
+    '0022_loops.sql',
   ]);
   expect((await pool.query('select text from memories')).rows).toEqual([
     { text: 'Prefers tea to coffee' },
@@ -501,6 +513,7 @@ databaseTest('the table of the saves starts empty beside memories that exist', a
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
     '0021_reminders.sql',
+    '0022_loops.sql',
   ]);
   expect(await storedRows()).toEqual(before);
   expect((await pool.query('select * from memory_saves')).rows).toEqual([]);
@@ -561,9 +574,11 @@ databaseTest('0019 leaves every earlier row as it was', async () => {
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
     '0021_reminders.sql',
+    '0022_loops.sql',
   ]);
   const added = new Map<string, object>([
-    ['chats', { is_first_meeting: false, meeting_finished_at: null }],
+    ['chats', { is_first_meeting: false, meeting_finished_at: null, loop_id: null }],
+    ['messages', { cost_so_far_usd: null, cost_is_estimate: false }],
     ['memory_saves', { point_id: null }],
   ]);
   for (const [table, rows] of before) {
@@ -590,7 +605,11 @@ databaseTest('the saves of memories that exist stay, and name no point', async (
         (1, 1, null, 8, null, true, '{}', '{}', '{}', now(), null)`);
   const before = await pool.query('select * from memory_saves order by id');
 
-  expect(await applyMigrations(pool)).toEqual(['0020_point_of_a_save.sql', '0021_reminders.sql']);
+  expect(await applyMigrations(pool)).toEqual([
+    '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
+    '0022_loops.sql',
+  ]);
   const after = await pool.query('select * from memory_saves order by id');
   expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, point_id: null })));
 });
@@ -609,7 +628,8 @@ databaseTest('0021 adds the reminders and the push tables', async () => {
   for (const table of tables) before.set(table, await readRows(table));
   for (const [table, rows] of before) expect(rows, table).not.toEqual([]);
 
-  expect(await applyMigrations(pool)).toEqual(['0021_reminders.sql']);
+  await copyFile(join(migrations, '0021_reminders.sql'), join(directory, '0021_reminders.sql'));
+  expect(await applyMigrations(pool, directory)).toEqual(['0021_reminders.sql']);
   for (const [table, rows] of before) expect(await readRows(table), table).toEqual(rows);
   const added = (await tableNames()).filter((name) => !before.has(name));
   expect(added).toEqual(['push_devices', 'push_settings', 'reminders', 'schema_migrations']);
@@ -731,6 +751,286 @@ databaseTest('the push settings are one row, and a device is there once', async 
     { stopped_at: null },
   ]);
   await expect(addDevice()).rejects.toThrow('push_devices_endpoint_key');
+});
+
+databaseTest('loops tables are added beside rows that exist, which stay as they are', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0022');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await fillEveryTable();
+  await pool.query(`
+    insert into meeting_lists (chat_id, reply_id, session_id, points, created_at)
+      values (3, 3, 'session-1', '[]', now());
+    insert into reminders (words, day, time_of_day, repeat, made_at)
+      values ('Water the plants', '2027-01-01', '09:00', 'day', now());
+    insert into push_settings (private_key, public_key) values ('private', 'public');
+    insert into push_devices (endpoint, p256dh, auth, made_at)
+      values ('https://push.example/1', 'key', 'secret', now())`);
+  const tables = (await tableNames()).filter((name) => name !== 'schema_migrations');
+  const before = new Map<string, object[]>();
+  for (const table of tables) before.set(table, await readRows(table));
+  for (const [table, rows] of before) expect(rows, table).not.toEqual([]);
+
+  expect(await applyMigrations(pool)).toEqual(['0022_loops.sql']);
+  const added = new Map<string, object>([
+    ['chats', { loop_id: null }],
+    ['messages', { cost_so_far_usd: null, cost_is_estimate: false }],
+    ['push_settings', { quiet_from: '22:00:00', quiet_to: '07:00:00' }],
+  ]);
+  for (const [table, rows] of before) {
+    const expected = rows.map((row) => ({ ...row, ...added.get(table) }));
+    expect(await readRows(table), table).toEqual(expected);
+  }
+  const newTables = (await tableNames()).filter((name) => !before.has(name));
+  expect(newTables).toEqual(['loop_runs', 'loop_settings', 'loops', 'schema_migrations']);
+  expect(await readRows('loops')).toEqual([]);
+  expect(await readRows('loop_runs')).toEqual([]);
+  expect(await readRows('loop_settings')).toEqual([{ is_only_row: true, all_limit_usd: 50 }]);
+});
+
+/** Adds a row and gives it as it was stored. */
+async function addRow(table: string, row: Record<string, unknown>) {
+  const places = Object.keys(row).map((_, index) => `$${index + 1}`);
+  const { rows } = await pool.query(
+    `insert into ${table} (${Object.keys(row)}) values (${places}) returning *`,
+    Object.values(row),
+  );
+  return rows[0];
+}
+
+const MADE_AT = new Date('2027-01-01T04:50:00Z');
+const LOOP = {
+  name: 'Free disk space',
+  task: 'Tell me when a disk is nearly full.',
+  when_kind: 'interval',
+  interval_minutes: 180,
+  last_day: '2027-01-31',
+  next_run_at: MADE_AT,
+  made_at: MADE_AT,
+};
+const AT_TIMES = { when_kind: 'times', interval_minutes: null, time_of_day: '09:00' };
+
+const addLoop = (changes: Record<string, unknown> = {}) => addRow('loops', { ...LOOP, ...changes });
+
+async function addRun(loopId: string, changes: Record<string, unknown> = {}) {
+  const chat = await addRow('chats', { loop_id: loopId });
+  const run = { loop_id: loopId, chat_id: chat.id, started_at: MADE_AT, state: 'running' };
+  return addRow('loop_runs', { ...run, ...changes });
+}
+
+const ENDED = { state: 'ended', ended_at: MADE_AT, result: 'nothing' };
+
+databaseTest('loops tables: what a new loop and a new run have by themselves', async () => {
+  await applyMigrations(pool);
+  const loop = await addLoop();
+  expect(loop).toEqual({
+    ...LOOP,
+    id: '1',
+    time_of_day: null,
+    repeat: null,
+    week_days: null,
+    month_day: null,
+    time_zone: 'Asia/Kolkata',
+    model: 'haiku',
+    month_limit_usd: 5,
+    last_day: expect.any(Date),
+    paused_at: null,
+    pause_reason: null,
+    ended_at: null,
+    deleted_at: null,
+    failed_in_a_row: 0,
+    version: 1,
+    create_id: null,
+    made_beside_other_text: false,
+    tell_kind: null,
+    tell_run_id: null,
+    told_at: null,
+    limit_told_for: null,
+  });
+  expect(await addRun(loop.id)).toEqual({
+    id: '1',
+    loop_id: '1',
+    chat_id: '1',
+    started_at: MADE_AT,
+    ended_at: null,
+    state: 'running',
+    result: null,
+    words: null,
+    read_at: null,
+    reserved_usd: null,
+    stop_asked_at: null,
+    next_in_minutes: null,
+  });
+});
+
+databaseTest('loops tables refuse what no loop can be', async () => {
+  await applyMigrations(pool);
+  const createId = '00000000-0000-4000-8000-000000000001';
+  const weekly = { ...AT_TIMES, repeat: 'week', week_days: [1] };
+  const monthly = { ...AT_TIMES, repeat: 'month', month_day: 31 };
+  const accepted = [
+    { name: '🌱'.repeat(80), task: 'ক'.repeat(2000) },
+    ...[15, 30, 60, 120, 180, 360, 720].map((minutes) => ({ interval_minutes: minutes })),
+    { when_kind: 'self', interval_minutes: null },
+    { ...AT_TIMES, repeat: 'day' },
+    weekly,
+    monthly,
+    ...['haiku', 'sonnet', 'opus', 'fable'].map((model) => ({ model })),
+    { month_limit_usd: 1 },
+    ...['owner', 'failures', 'other_text'].map((reason) => ({
+      paused_at: MADE_AT,
+      pause_reason: reason,
+    })),
+    ...['said', 'waits', 'limit', 'ended', 'paused'].map((kind) => ({ tell_kind: kind })),
+    { create_id: createId },
+  ];
+  for (const changes of accepted) await addLoop(changes);
+
+  const refused = [
+    { name: '' },
+    { name: 'x'.repeat(81) },
+    { task: '' },
+    { task: 'x'.repeat(2001) },
+    { when_kind: 'hourly' },
+    { interval_minutes: 45 },
+    { interval_minutes: null },
+    { when_kind: 'self' },
+    { ...AT_TIMES, repeat: 'day', interval_minutes: 180 },
+    AT_TIMES,
+    { ...AT_TIMES, repeat: 'year' },
+    { ...AT_TIMES, repeat: 'day', time_of_day: '09:00:30' },
+    { ...AT_TIMES, repeat: 'day', time_of_day: null },
+    { ...weekly, week_days: null },
+    { ...weekly, week_days: [] },
+    { ...weekly, week_days: [8] },
+    { ...weekly, repeat: 'day' },
+    { ...monthly, month_day: null },
+    { ...monthly, month_day: 0 },
+    { ...monthly, month_day: 32 },
+    { ...monthly, repeat: 'day' },
+    { time_of_day: '09:00' },
+    { repeat: 'day' },
+    { week_days: [1] },
+    { month_day: 1 },
+    { model: 'other' },
+    { month_limit_usd: 0 },
+    { paused_at: MADE_AT },
+    { pause_reason: 'owner' },
+    { paused_at: MADE_AT, pause_reason: 'unknown' },
+    { failed_in_a_row: -1 },
+    { tell_kind: 'failed' },
+    { create_id: createId },
+  ];
+  for (const changes of refused) {
+    await expect(addLoop(changes), JSON.stringify(changes)).rejects.toThrow('constraint');
+  }
+});
+
+databaseTest('loops tables refuse what no run can be', async () => {
+  await applyMigrations(pool);
+  const { id } = await addLoop();
+  const accepted = [
+    ...[
+      'said',
+      'nothing',
+      'no_result',
+      'denied',
+      'stopped',
+      'limit',
+      'failed',
+      'server_stopped',
+      'closed',
+    ].map((result) => ({ ...ENDED, result })),
+    { ...ENDED, words: 'x'.repeat(200) },
+    { ...ENDED, next_in_minutes: 15 },
+    { ...ENDED, next_in_minutes: 10_080 },
+    { reserved_usd: 0.01 },
+  ];
+  for (const changes of accepted) {
+    await addRun(id, changes);
+    await pool.query("update loop_runs set state = 'ended', ended_at = now(), result = 'said'");
+  }
+
+  const refused = [
+    { state: 'unknown' },
+    { ...ENDED, result: 'unknown' },
+    { ...ENDED, result: null },
+    { ...ENDED, ended_at: null },
+    { result: 'said' },
+    { ended_at: MADE_AT },
+    { ...ENDED, words: '' },
+    { ...ENDED, words: 'x'.repeat(201) },
+    { ...ENDED, next_in_minutes: 14 },
+    { ...ENDED, next_in_minutes: 10_081 },
+    { reserved_usd: 0 },
+  ];
+  for (const changes of refused) {
+    await expect(addRun(id, changes), JSON.stringify(changes)).rejects.toThrow('constraint');
+  }
+});
+
+databaseTest('one open run for a loop', async () => {
+  await applyMigrations(pool);
+  const { id } = await addLoop();
+  const other = await addLoop();
+  for (const state of ['running', 'waiting']) {
+    const open = await addRun(id, { state });
+    for (const second of ['running', 'waiting']) {
+      await expect(addRun(id, { state: second })).rejects.toThrow('one_open_run');
+    }
+    // Ended ones and those of another loop do not count.
+    await addRun(id, ENDED);
+    await addRun(other.id, ENDED);
+    await pool.query(
+      "update loop_runs set state = 'ended', ended_at = now(), result = 'said' where id = $1",
+      [open.id],
+    );
+  }
+  await addRun(id);
+  await addRun(other.id);
+});
+
+databaseTest('a run needs its chat', async () => {
+  await applyMigrations(pool);
+  const { id } = await addLoop();
+  await expect(addRun(id, { chat_id: '99' })).rejects.toThrow('loop_runs_chat_id_fkey');
+  await expect(addRun(id, { chat_id: null })).rejects.toThrow('not-null constraint');
+  await expect(addRow('chats', { loop_id: '99' })).rejects.toThrow('chats_loop_id_fkey');
+
+  const run = await addRun(id);
+  const second = { loop_id: id, chat_id: run.chat_id, started_at: MADE_AT, ...ENDED };
+  await expect(addRow('loop_runs', second)).rejects.toThrow('loop_runs_chat_id_key');
+  await expect(addRow('loop_runs', { ...second, loop_id: '99' })).rejects.toThrow('constraint');
+  // Nothing goes with a chat or a loop by itself.
+  const deleteChat = pool.query('delete from chats where id = $1', [run.chat_id]);
+  await expect(deleteChat).rejects.toThrow('loop_runs_chat_id_fkey');
+  await pool.query('update chats set loop_id = null');
+  const deleteLoop = pool.query('delete from loops where id = $1', [id]);
+  await expect(deleteLoop).rejects.toThrow('loop_runs_loop_id_fkey');
+});
+
+databaseTest('loops tables: the limit for all, the quiet hours and the call of a run', async () => {
+  await applyMigrations(pool);
+  await expect(pool.query('insert into loop_settings default values')).rejects.toThrow(
+    'loop_settings_pkey',
+  );
+  await expect(pool.query('update loop_settings set all_limit_usd = 0')).rejects.toThrow(
+    'loop_settings_all_limit_usd_check',
+  );
+
+  await addRow('push_settings', { private_key: 'private', public_key: 'public' });
+  const setQuietHours = (from: string | null, to: string | null) =>
+    pool.query('update push_settings set quiet_from = $1, quiet_to = $2', [from, to]);
+  await setQuietHours(null, null);
+  await setQuietHours('07:00', '22:00');
+  await expect(setQuietHours('22:00', null)).rejects.toThrow('constraint');
+  await expect(setQuietHours('22:00', '22:00')).rejects.toThrow('constraint');
+
+  await addRow('side_calls', { kind: 'loop_run', model: 'haiku', cost_usd: 0.25 });
+  await expect(addRow('side_calls', { kind: 'unknown', model: 'haiku' })).rejects.toThrow(
+    'side_calls_kind_check',
+  );
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {
