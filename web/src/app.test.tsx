@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { createLoopsApiFake, loop, run } from './loops-api-fake.ts';
 import {
   chatMeeting,
   createMeetingApiFake,
@@ -153,6 +154,7 @@ let isDesktop = false;
 let api: ReturnType<typeof fakeApi>;
 let memoriesApi: ReturnType<typeof createMemoriesApiFake>;
 let remindersApi: ReturnType<typeof createRemindersApiFake>;
+let loopsApi: ReturnType<typeof createLoopsApiFake>;
 let pushApi: ReturnType<typeof createPushApiFake>;
 let meetingApi: ReturnType<typeof createMeetingApiFake>;
 let streams: Record<string, ReplyStreamListener>;
@@ -175,6 +177,7 @@ beforeEach(() => {
   api = fakeApi();
   memoriesApi = createMemoriesApiFake();
   remindersApi = createRemindersApiFake();
+  loopsApi = createLoopsApiFake();
   pushApi = createPushApiFake();
   meetingApi = createMeetingApiFake();
   streams = {};
@@ -324,6 +327,7 @@ async function openPage(address?: string) {
         api={api}
         memoriesApi={memoriesApi}
         remindersApi={remindersApi}
+        loopsApi={loopsApi}
         pushApi={pushApi}
         meetingApi={meetingApi}
         openReplyStream={openStream}
@@ -9526,6 +9530,7 @@ test('a chat deleted beside the list of memories has it read anew', async () => 
 test.each([
   ['memories', '/memories'],
   ['reminders', '/reminders'],
+  ['words of a run', '/loops/3/7'],
 ])('a sheet of the message box closes as the %s open, and stays closed', async (_, address) => {
   holdClock();
   await openPage('/chats/1');
@@ -9533,7 +9538,7 @@ test.each([
   expect(modelSheet()).not.toBeNull();
   await goTo(address);
   expect(document.querySelector('dialog[open]')).toBeNull();
-  await press(backToChat());
+  await goTo('/chats/1');
   expect(document.querySelector('dialog[open]')).toBeNull();
 });
 
@@ -12446,6 +12451,98 @@ test('opens by itself in one tab alone, and the other says nothing', async () =>
   expect(statusLine()).toBe('');
   expect(column().queryByRole('alert')).toBeNull();
   expect(meetingRow(column()).textContent).toBe('Carry on the first meeting');
+});
+
+describe('a run', () => {
+  const RUN = '/loops/3/7';
+
+  beforeEach(() => {
+    loopsApi.readLoop.mockResolvedValue(ok(loop('3', { name: 'Disk \u202Eecaps' })));
+    loopsApi.readRun.mockResolvedValue(ok(run({ chatId: '40' })));
+  });
+
+  test('its loop names it, and no message box, chat menu or New chat stands with it', async () => {
+    await openPage(RUN);
+    expect(title()).toBe('Disk [U+202E]ecaps');
+    // The history of the browser gets no name of a loop.
+    expect(document.title).toBe('Run – Gengar');
+    expect(shownMessages()).toEqual(['GengarAnswer 40']);
+    expect(document.activeElement).toBe(messageList());
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
+    const bar = within(screen.getByRole('banner'));
+    expect(bar.queryByRole('button', { name: 'New chat' })).toBeNull();
+    expect(column().queryAllByRole('link', { current: 'page' })).toEqual([]);
+
+    await press(bar.getByRole('button', { name: 'Back to loop' }));
+    expect(document.location.pathname).toBe('/loops/3');
+  });
+
+  test('without the name of its loop it is called Run', async () => {
+    loopsApi.readLoop.mockResolvedValue(noConnection);
+    await openPage(RUN);
+    expect(title()).toBe('Run');
+  });
+
+  test('the chat behind keeps what is typed, and is the chat last open', async () => {
+    await openPage('/chats/1');
+    fireEvent.change(field(), { target: { value: 'And in win' } });
+    await goTo(RUN);
+    expect(shownMessages()).toEqual(['GengarAnswer 40']);
+    expect(localStorage.getItem('gengar.lastChat')).toBe('1');
+    await goTo('/chats/1');
+    expect(field().value).toBe('And in win');
+    expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
+    expect(document.activeElement).toBe(messageList());
+  });
+
+  test('an answer in the chat behind is said on return, and not over the run', async () => {
+    await openPage('/chats/1');
+    await sendText('And in winter?');
+    await goTo(RUN);
+    const heard = followStatusLine();
+    act(() => stream('30').onFinished({ status: 'done', saved: true }));
+    await settle();
+    expect(heard).toEqual([]);
+    await goTo('/chats/1');
+    expect(heard.map(([said]) => said)).toEqual(['Reply finished']);
+  });
+
+  test('a step from one run to another shows the other', async () => {
+    loopsApi.readRun.mockImplementation(async (_, id) => ok(run({ chatId: `4${id}` })));
+    await openPage(RUN);
+    expect(shownMessages()).toEqual(['GengarAnswer 47']);
+    await goTo('/loops/3/8');
+    expect(shownMessages()).toEqual(['GengarAnswer 48']);
+    expect(document.activeElement).toBe(messageList());
+  });
+
+  test('a login that ended loads the page anew once, and is then told in the run', async () => {
+    loopsApi.readRun.mockResolvedValue(loginEnded);
+    const { unmount } = await openPage(RUN);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(loginNotice()).toBeNull();
+    unmount();
+    await openPage(RUN);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(within(messageList()).getByRole('alert').textContent).toBe('Your login has ended.');
+  });
+
+  test.each<[string, () => Promise<void>]>([
+    ['Keep', () => press(question().getByRole('button', { name: 'Keep' }))],
+    ['Delete', () => pressDeleteInQuestion()],
+  ])('%s in a question that stays open gives it the focus', async (_, answer) => {
+    isDesktop = true;
+    await openPage('/chats/1');
+    await askToDelete();
+    await goTo(RUN);
+    // As a browser leaves it when the pressed button goes with the question.
+    (document.activeElement as HTMLElement).blur();
+    await answer();
+    expect(questionDialog()).toBeNull();
+    expect(document.location.pathname).toBe(RUN);
+    expect(document.activeElement).toBe(messageList());
+  });
 });
 
 describe('the reminders', () => {

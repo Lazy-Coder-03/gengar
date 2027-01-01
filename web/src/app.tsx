@@ -42,6 +42,7 @@ import { useLinkOutOfChat } from './link-out-of-chat.ts';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { HoldsTypedText, loginEndedWords } from './login-ended-line.tsx';
+import type { LoopsApi } from './loops-types.ts';
 import { Marker } from './marker.tsx';
 import type { MeetingApi } from './meeting-types.ts';
 import {
@@ -80,6 +81,8 @@ import { useTapOnNotification } from './reminder-notifications-tap.ts';
 import { RemindersPage } from './reminders-page.tsx';
 import type { RemindersApi } from './reminders-types.ts';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
+import { RunPage } from './run-page.tsx';
+import { useRun } from './run-page-read.ts';
 import { SentFiles } from './sent-files.tsx';
 import { withCodes } from './shown-characters.ts';
 import { SKIP_WORDS, SkipQuestion } from './skip-question.tsx';
@@ -223,6 +226,7 @@ type AppProps = {
   api: Api;
   memoriesApi: MemoriesApi;
   remindersApi: RemindersApi;
+  loopsApi: LoopsApi;
   pushApi: PushApi;
   meetingApi: MeetingApi;
   openReplyStream: OpenReplyStream;
@@ -237,7 +241,7 @@ export function tellUploadLoginEnded() {
 }
 
 export function App(props: AppProps) {
-  const { api, memoriesApi, remindersApi, pushApi, meetingApi } = props;
+  const { api, memoriesApi, remindersApi, loopsApi, pushApi, meetingApi } = props;
   const { openReplyStream, drafts, uploads } = props;
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   // Held here, because the column and the drawer show the same view.
@@ -269,8 +273,10 @@ export function App(props: AppProps) {
   const address = useChatAddress(leaveByHistory);
   const { chatId, openChat, openNewChat, replaceWithChat, replaceWithNewChat } = address;
   const { memories: memoriesPlace, reminders: remindersPlace, forgetLastChat } = address;
-  // The chat is still open behind either, but nothing of it shows or is heard.
-  const isChatBehind = memoriesPlace !== undefined || remindersPlace !== undefined;
+  const { loopId, runId } = address.loops ?? {};
+  const isAtRun = loopId !== undefined && runId !== undefined;
+  // The chat is still open behind each of them, but nothing of it shows or is heard.
+  const isChatBehind = memoriesPlace !== undefined || remindersPlace !== undefined || isAtRun;
   const shownChatId = isChatBehind ? undefined : chatId;
   const chatApi = useMemo(() => forgetsWhatIsUndone(api, memoriesVisits), [api, memoriesVisits]);
   // Once the page is looked at again, the login can have come back in another tab.
@@ -329,6 +335,7 @@ export function App(props: AppProps) {
   const credit = useCredit({ api, onLoginEnded: login.handleEnded });
   const lateBackup = useLateBackup(api);
   const reminders = useReminders(remindersApi, remindersPlace, login.handleEnded);
+  const run = useRun(loopsApi, address.loops, login.handleEnded);
   const push = usePush(pushApi, remindersPlace, login.handleEnded);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
@@ -395,8 +402,9 @@ export function App(props: AppProps) {
     place: [
       chat.chatKey,
       isChatBehind,
-      // A step from the memories to the reminders leads to another place too.
+      // A step from the memories to the reminders or to a run leads to another place too.
       remindersPlace !== undefined,
+      runId,
       listView,
       isDrawerOpen,
       isDialogOpen,
@@ -500,7 +508,8 @@ export function App(props: AppProps) {
     if (isGone && chatId !== undefined) closeMenuOf(chatId);
   }, [isGone, chatId, closeMenuOf]);
 
-  const linkOut = useLinkOutOfChat(chat.chatKey);
+  // A run is a list of messages too, and none of its links is one of the chat behind it.
+  const linkOut = useLinkOutOfChat(isAtRun ? `run ${runId}` : chat.chatKey);
   const returnShowsRing = useFocusOnReturn(isChatBehind, linkOut.find);
   const isPageLinkPressed = useRef(false);
   // After the frame has given the focus to what scrolls, and the drawer to what opened it.
@@ -660,6 +669,12 @@ export function App(props: AppProps) {
     if (memoriesPlace && (openedFrom === undefined || isListed)) target = openedFrom;
     if (target === undefined) openNewChat();
     else openChat(target);
+  }
+
+  function leaveForLoop(id: string) {
+    returnShowsRing.current = isRingInPane();
+    settleOnLeavingPage();
+    address.openLoop(id);
   }
 
   function openMemory(memoryId: string, options?: { replacesStep: boolean }) {
@@ -1263,6 +1278,18 @@ export function App(props: AppProps) {
     pressKey: commandList.pressKey,
   };
 
+  const runPage = isAtRun
+    ? {
+        name: 'Run',
+        heading: run.loopName === undefined ? 'Run' : withCodes(run.loopName),
+        backButton: (
+          <button type="button" className="frame-back-to-chat" onClick={() => leaveForLoop(loopId)}>
+            Back to loop
+          </button>
+        ),
+      }
+    : undefined;
+
   return (
     <>
       <Frame
@@ -1271,6 +1298,7 @@ export function App(props: AppProps) {
         isNewChat={chatId === undefined}
         memories={memoriesPlace}
         isAtReminders={remindersPlace !== undefined}
+        page={runPage}
         announcement={statusLine.words}
         menuButton={
           chatId !== undefined &&
@@ -1376,6 +1404,26 @@ export function App(props: AppProps) {
               takeBack={statusLine.takeBack}
               noteForm={noteReminderForm}
               formStep={address.formStep}
+            />
+          </HoldsTypedText>
+        ) : isAtRun ? (
+          <HoldsTypedText value={holdsTypedText}>
+            <RunPage
+              key={`${loopId}/${runId}`}
+              loopId={loopId}
+              runId={runId}
+              read={run}
+              loopsApi={loopsApi}
+              api={api}
+              openReplyStream={openReplyStream}
+              drafts={drafts}
+              isReloading={login.isReloading}
+              hasLoginEnded={login.notice !== undefined}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
+              onLoginEnded={login.handleEnded}
+              onAsk={hideNotice}
+              onAlwaysAllowed={readAlwaysAllowedInView}
             />
           </HoldsTypedText>
         ) : (
@@ -1609,7 +1657,7 @@ type PageState = {
   listView: ChatListView;
   isDrawerOpen: boolean;
   chatId: string | undefined;
-  // The chat is open behind the memories or the reminders, and its message box is out of sight.
+  // The chat is open behind another page, and its message box is out of sight.
   isChatBehind: boolean;
   // The chats whose latest press was in a list, not on the page.
   begunInList: ReadonlySet<string>;
@@ -1628,8 +1676,8 @@ type PageState = {
  * - The chat on screen is left, by another chat, New chat or the browser's Back: as above, and its
  *   own move settles if it was pressed on the page, because the message box has told how it ended
  *   (`settleOnLeavingPage`). A failure that another notice kept out of the message box stays.
- * - While the page shows the memories or the reminders, a failure of the chat behind them stays in
- *   every case above: its message box has yet to tell of it.
+ * - While another page stands over the chat, a failure of that chat stays in every case above: its
+ *   message box has yet to tell of it.
  * - A move of the other view ends, and its chat belongs in the view the list is at: a done one
  *   settles, a failed one goes there with its failure.
  *
@@ -2095,9 +2143,11 @@ function isFocusInField() {
 /** On a phone the message field would open the keyboard. */
 function focusAfterDelete(focusVisible: boolean) {
   const isWide = window.matchMedia(WIDE).matches;
-  // The memories and the reminders have no message box, and what scrolls there takes the focus.
+  // No other page than a chat has a message box, and what scrolls there takes the focus.
   const target = isWide ? '.ledge-field, .memories-page' : '.frame-open-chat-list';
-  document.querySelector<HTMLElement>(target)?.focus({ focusVisible });
+  const found = document.querySelector<HTMLElement>(target);
+  if (found) found.focus({ focusVisible });
+  else focusMessageList(focusVisible);
 }
 
 /** The question can stay open while Forward leads from its chat to the memories or the reminders. */

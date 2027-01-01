@@ -291,3 +291,32 @@ test('Back to chat stands at the right at every width', () => {
 test('the bar of the memories wraps, so that no text size cuts its words', () => {
   expect(styleRule('.frame-bar-contents[data-shows="memories"]')).toContain('flex-wrap: wrap;');
 });
+
+test('a page of its own name in the place of the chat has its title, link and heading', () => {
+  render(
+    frame({
+      page: { name: 'Loop', heading: 'Reminders and loops' },
+      children: <section className="memories-page" aria-label="Loop" tabIndex={-1} />,
+    }),
+  );
+  const scrolled = screen.getByRole('region', { name: 'Loop' });
+  expect(document.title).toBe('Loop – Gengar');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Reminders and loops');
+  expect(document.activeElement).toBe(scrolled);
+  screen.getByRole('button', { name: 'Back to chat' }).focus();
+  fireEvent.click(screen.getByRole('link', { name: 'Skip to the loop' }));
+  expect(document.activeElement).toBe(scrolled);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
+});
+
+test('a page over the chat can lead back to another place than the chat', () => {
+  const backButton = <button type="button">Back to loop</button>;
+  render(frame({ page: { name: 'Run', heading: 'Free disk space', backButton } }));
+  expect(document.title).toBe('Run – Gengar');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Free disk space');
+  // It is the owner's own name, which a browser that translates the page leaves as it is.
+  expect(document.querySelector('h1 bdi')?.getAttribute('translate')).toBe('no');
+  expect(screen.getByRole('button', { name: 'Back to loop' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Back to chat' })).toBeNull();
+});

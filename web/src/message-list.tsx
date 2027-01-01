@@ -412,9 +412,12 @@ function followOwner(
 function openAtLastSent(list: HTMLElement, position: Position) {
   const sent = list.querySelectorAll<HTMLElement>('[data-role="user"]');
   const last = sent[sent.length - 1];
-  if (!last) return;
+  if (last) openAt(last.offsetTop, list, position);
+}
+
+function openAt(top: number, list: HTMLElement, position: Position) {
   position.isOpened = true;
-  scrollList(list, position, last.offsetTop);
+  scrollList(list, position, top);
   rememberSize(list, position);
   position.isFollowing = pixelsBelow(list) <= AT_END_PIXELS;
 }
@@ -824,13 +827,15 @@ type MessageListProps = {
   pointList?: PointListPlace;
   // It can go to its new place now without a sight of it.
   onPointListMove?(): void;
+  // For messages that are there and of which none was sent, as in a run.
+  opensAtStart?: boolean;
   children: ReactNode;
 };
 
 // The one scrolling box of the chat.
 export function MessageList(props: MessageListProps) {
   const { chatKey, sentCount, waitingCommandIds, memories, linesChangedAt, children } = props;
-  const { pointList, onPointListMove, latestGoneAt } = props;
+  const { pointList, onPointListMove, latestGoneAt, opensAtStart = false } = props;
   const [isLow, setIsLow] = useState(false);
   const hasWaiting = waitingCommandIds.length > 0;
   const hasStrip = hasWaiting && !isLow;
@@ -889,6 +894,7 @@ export function MessageList(props: MessageListProps) {
       if (hasNewPlace) goToPointList(list, position, pointList.isNew);
     } else {
       openAtLastSent(list, position);
+      if (!position.isOpened && opensAtStart) openAt(0, list, position);
       // A meeting in which only Gengar has written stays at its start.
       if (!position.isOpened && hasNewPlace) goToPointList(list, position, false);
     }

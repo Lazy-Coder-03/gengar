@@ -1403,7 +1403,7 @@ test.each(['answered', 'lost'])(
 
     // Allowed for always from another card with the same text.
     alwaysAllowedTexts.add('rm old.txt');
-    await step(() => second.now.readAgain());
+    await step(() => void second.now.readAgain());
     expectOnlyWhatIsKnown(second);
     await answerAll();
     expectOnlyWhatIsKnown(second);
@@ -1463,7 +1463,7 @@ test.each(['before the answer', 'before the read', 'during the read'])(
 /** The first tab deletes the chat, and the second reads it as its list no longer has it. */
 async function deleteInFirstTab(second: Tab) {
   chats.delete('7');
-  await step(() => second.now.readAgain());
+  await step(() => void second.now.readAgain());
 }
 
 test.each(['', 'Leeks?'])(
@@ -1500,7 +1500,7 @@ test('a chat just made is not taken for deleted', async () => {
   await answer(tab, 'send');
   await type(tab, 'And rice?');
   // The list on screen is from before the chat.
-  await step(() => tab.now.readAgain());
+  await step(() => void tab.now.readAgain());
   await answerAll();
   expect(tab.now).toMatchObject({ state: 'loaded', text: 'And rice?', phase: 'running' });
   expect(shown(tab)).toEqual(['Leeks?']);

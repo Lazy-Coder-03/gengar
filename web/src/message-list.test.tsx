@@ -298,6 +298,7 @@ type Shown = {
   chatKey?: string;
   sentCount?: number;
   sentTops?: number[];
+  opensAtStart?: boolean;
   canDecide?: boolean;
   canOpen?: boolean;
   hasStep?: boolean;
@@ -322,6 +323,7 @@ function view(shown: Shown) {
         sentCount={sentCount}
         waitingCommandIds={waiting.map(([id]) => id)}
         linesChangedAt={linesChangedAt}
+        opensAtStart={shown.opensAtStart}
       >
         {sentTops.map((top) => (
           <article key={top} data-role="user" data-top={top} />
@@ -475,6 +477,28 @@ test("opens at the owner's last message once the messages have loaded", () => {
   rerender(view({}));
   resize();
   expect(list().scrollTop).toBe(500);
+});
+
+test('without a sent message opens at the start once that is there, and follows at the end', () => {
+  contentsHeight = 100;
+  const { rerender } = render(view({ sentTops: [] }));
+  resize();
+  contentsHeight = 1000;
+  rerender(view({ sentTops: [], opensAtStart: true }));
+  resize();
+  expect(list().scrollTop).toBe(0);
+  textArrives();
+  expect(list().scrollTop).toBe(0);
+  ownerScrollsTo(end());
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a start that fits the view follows what comes', () => {
+  contentsHeight = 100;
+  render(view({ sentTops: [], opensAtStart: true }));
+  textArrives(900);
+  expect(list().scrollTop).toBe(end());
 });
 
 test("opens at the owner's last message of the next chat", () => {

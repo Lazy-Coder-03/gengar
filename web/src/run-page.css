@@ -1,0 +1,30 @@
+/* The padding of the list is its room. */
+.message-list-contents > .marker:first-child {
+  margin-top: 0;
+}
+
+/* The marker has no room below it, and the focus ring of the line would cut through its words. */
+.run-page-task {
+  margin-top: var(--space-4);
+}
+
+/* At its full height from the first frame, so nothing slides. */
+.run-page-task-text {
+  margin-top: var(--space-4);
+  animation: run-page-fade var(--motion-feedback);
+}
+
+@keyframes run-page-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.run-page-status {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A failure that is the first child of its box has no room above it, but here the reply stands there. */
+.run-page-status > p.messages-failure {
+  margin-top: var(--space-12);
+}

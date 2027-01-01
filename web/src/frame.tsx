@@ -11,6 +11,13 @@ type FrameProps = {
   memories?: MemoriesPlace;
   // The same for the reminders.
   isAtReminders?: boolean;
+  // Any other page in the place of the chat. The browser's title and the skip link say its name, so
+  // no text of the owner belongs there. Its heading is cut where it does not fit.
+  page?: {
+    name: string;
+    heading: string;
+    backButton?: ReactNode; // in the place of Back to chat
+  };
   announcement: string;
   menuButton?: ReactNode;
   chatListColumn: ReactNode;
@@ -40,13 +47,13 @@ function ChatListGlyph() {
 
 /** What scrolls under the bar on the pages that stand in the place of the chat. */
 function scrolledPageIn(main: HTMLElement | null) {
-  return main?.querySelector<HTMLElement>('.memories-page');
+  return main?.querySelector<HTMLElement>('.memories-page, .message-list');
 }
 
 export function Frame(props: FrameProps) {
-  const { title, isNewChat, memories, announcement, chatListColumn, ledge, children } = props;
+  const { title, isNewChat, memories, page, announcement, chatListColumn, ledge, children } = props;
   // Of the page that stands in the place of the chat.
-  let pageName: 'Memories' | 'Reminders' | undefined;
+  let pageName = page?.name;
   if (memories) pageName = 'Memories';
   else if (props.isAtReminders) pageName = 'Reminders';
   const mainRef = useRef<HTMLElement>(null);
@@ -55,7 +62,7 @@ export function Frame(props: FrameProps) {
 
   useEffect(() => followVisibleHeight(), []);
 
-  let heading = pageName ?? title;
+  let heading = page?.heading ?? pageName ?? title;
   if (!heading) heading = isNewChat ? 'New chat' : 'Chat';
 
   let documentTitle = isNewChat ? 'Gengar' : `${heading} – Gengar`;
@@ -71,9 +78,9 @@ export function Frame(props: FrameProps) {
   // after a tap or a reload.
   useEffect(() => {
     if (!pageName) return;
-    const page = scrolledPageIn(mainRef.current);
+    const scrolled = scrolledPageIn(mainRef.current);
     // The reminders give it to the row that the address names.
-    if (!page?.contains(document.activeElement)) page?.focus({ focusVisible: false });
+    if (!scrolled?.contains(document.activeElement)) scrolled?.focus({ focusVisible: false });
   }, [pageName]);
 
   function focusMessageBox(event: MouseEvent) {
@@ -112,7 +119,7 @@ export function Frame(props: FrameProps) {
       <div className="frame-column">{chatListColumn}</div>
       <div className="frame-pane">
         <header className="frame-bar">
-          <div className="frame-bar-contents" data-shows={pageName ? 'memories' : 'chat'}>
+          <div className="frame-bar-contents" data-shows={pageName && !page ? 'memories' : 'chat'}>
             <button
               type="button"
               className="frame-open-chat-list"
@@ -122,7 +129,8 @@ export function Frame(props: FrameProps) {
               <ChatListGlyph />
             </button>
             <h1 className="frame-title">
-              <bdi>{heading}</bdi>
+              {/* A page names what the owner named, which a browser must not translate. */}
+              <bdi translate={page ? 'no' : undefined}>{heading}</bdi>
             </h1>
             {!pageName && props.menuButton}
             {!pageName && !isNewChat && (
@@ -130,11 +138,12 @@ export function Frame(props: FrameProps) {
                 New chat
               </button>
             )}
-            {pageName && (
-              <button type="button" className="frame-back-to-chat" onClick={pressBackToChat}>
-                Back to chat
-              </button>
-            )}
+            {pageName &&
+              (page?.backButton ?? (
+                <button type="button" className="frame-back-to-chat" onClick={pressBackToChat}>
+                  Back to chat
+                </button>
+              ))}
           </div>
         </header>
         <main ref={mainRef} className="frame-main">
