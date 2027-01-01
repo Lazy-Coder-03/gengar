@@ -23,6 +23,7 @@ import {
 import { useArrival } from './reminders-page-arrival.ts';
 import { type OpenForm, useForms, useUnseenResult } from './reminders-page-forms.ts';
 import { useHoldWhileWaiting } from './reminders-page-hold.ts';
+import { RemindersPageLine } from './reminders-page-line.tsx';
 import { RemindersPageStrip } from './reminders-page-strip.tsx';
 import type { Reminder, RemindersApi } from './reminders-types.ts';
 import { bringIntoView } from './use-counted-press.ts';
@@ -30,6 +31,9 @@ import type { RemindersRead } from './use-reminders.ts';
 // The page has the build of the memories page.
 import './memories-page.css';
 import './reminders-page.css';
+
+const NO_DEVICE = 'No device gets notifications. Reminders show only here.';
+const OFF_UNASKED = 'Notifications were turned off on this device.';
 
 type RemindersPageProps = RemindersRead &
   RemindersReads &
@@ -69,6 +73,9 @@ export function RemindersPage(props: RemindersPageProps) {
   }, [isAnyForm, noteForm]);
 
   const isFormOpen = formInSight !== undefined;
+  // While the list shows, each of them is one that a tap laid aside.
+  const formKeys = forms.map(({ key }) => key);
+  const wordOfNew = formKeys.includes('new') ? 'Go on with the new reminder' : 'New reminder';
 
   useLayoutEffect(() => {
     if (isFormOpen && regionRef.current) regionRef.current.scrollTop = 0;
@@ -99,12 +106,15 @@ export function RemindersPage(props: RemindersPageProps) {
   // Kept, since the page is drawn again for every piece of a reply that runs behind it.
   const drawnRows = useMemo(() => JSON.stringify(list?.reminders), [list]);
   // Of a device that is on, the count can be from before that.
-  const hasNoDevice = push?.settings?.devicesOn === 0 && push.device !== 'on';
+  const hasNoDevice =
+    push?.settings?.devicesOn === 0 && push.device !== 'on' && list && list.reminders.length > 0;
+  const isOffUnasked = push?.isOffUnasked === true;
+  const hasLine = hasNoDevice || (isOffUnasked && (list || shownProblem));
   const failedPresses = keptOf(presses, (one) => !isSaving(one));
   const refusePressTooSoon = useRestAfterChange(
     JSON.stringify([
       [drawnRows, shownProblem, isGone, open.id, failedPresses, isFormOpen],
-      [hasNoDevice, push?.device, push?.settings?.devicesOn],
+      [hasNoDevice, isOffUnasked, push?.device, push?.settings?.devicesOn],
     ]),
   );
 
@@ -126,6 +136,21 @@ export function RemindersPage(props: RemindersPageProps) {
     if (wasLaidAside) fieldInSight(regionRef.current)?.focus();
     // A press that waits, or got no answer, can have been saved.
     formStep.add(() => cancelForm(opened, true));
+  }
+
+  /**
+   * Asks the browser nothing, which only the button there does. The ring shows after a tap too: where
+   * the whole page is in sight, nothing else would show that the press did something.
+   */
+  function goToNotifications(region: HTMLElement | null) {
+    if (refusePressTooSoon()) return;
+    const part = region?.querySelector<HTMLElement>('.reminder-notifications');
+    part?.previousElementSibling?.scrollIntoView({ block: 'start' });
+    // What is about this device comes first there. Without a button its sentence says what to do.
+    const own = part?.firstElementChild;
+    const target = own?.querySelector('button') ?? own?.querySelector('p') ?? region;
+    target?.focus({ preventScroll: true, focusVisible: true });
+    if (target !== region) bringIntoView(target);
   }
 
   /** The focus goes back to the button that opened the form. */
@@ -167,14 +192,14 @@ export function RemindersPage(props: RemindersPageProps) {
     rowPresses.tell(resultOfSaving(stored));
   }
 
-  // A problem that goes takes its button with it, and the focus that this had. A form that is laid
+  // A problem or a line that goes takes its button with it, and the focus that this had. A form that is laid
   // aside does too, but the browser takes the focus from an unseen field only a frame later.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change takes the focus once
   useEffect(() => {
     const { activeElement } = document;
     if (activeElement !== document.body && !activeElement?.closest('[hidden]')) return;
     regionRef.current?.focus({ focusVisible: false });
-  }, [shownProblem, place]);
+  }, [shownProblem, place, hasNoDevice, isOffUnasked]);
 
   // The New reminder of an empty list goes when a reminder comes, and another stands over the list.
   const isListEmpty = list?.reminders.length === 0;
@@ -241,7 +266,7 @@ export function RemindersPage(props: RemindersPageProps) {
                   onClick={() => openForm()}
                   onKeyDown={ignoreHeldEnter}
                 >
-                  New reminder
+                  {wordOfNew}
                 </button>
               </div>
             )}
@@ -257,6 +282,19 @@ export function RemindersPage(props: RemindersPageProps) {
                 </p>
               )
             )}
+            {hasLine && (
+              <RemindersPageLine
+                sentence={hasNoDevice ? NO_DEVICE : OFF_UNASKED}
+                onTurnOn={() => goToNotifications(regionRef.current)}
+                onLeaveOff={
+                  hasNoDevice
+                    ? undefined
+                    : () => {
+                        if (!refusePressTooSoon()) push?.leaveOff();
+                      }
+                }
+              />
+            )}
             {isListEmpty && (
               <>
                 <p className="all-memories-lead">No reminders yet.</p>
@@ -266,24 +304,18 @@ export function RemindersPage(props: RemindersPageProps) {
                   onClick={() => openForm()}
                   onKeyDown={ignoreHeldEnter}
                 >
-                  New reminder
+                  {wordOfNew}
                 </button>
               </>
             )}
             {list && list.reminders.length > 0 && (
               <>
-                {hasNoDevice && (
-                  // No alert, since it stands here as the page opens.
-                  <p className="chat-list-failure-line reminders-page-no-device">
-                    <AlertMark />
-                    <span>No device gets notifications. Reminders show only here.</span>
-                  </p>
-                )}
                 <p className="all-memories-muted">Times are Kolkata time.</p>
                 <ReminderList
                   reminders={list.reminders}
                   openId={open.id}
                   markedId={markedId}
+                  laidAsideIds={formKeys}
                   presses={presses}
                   onToggle={toggle}
                   onPress={(reminder, act) => {

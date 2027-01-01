@@ -23,6 +23,8 @@ const ACTS = {
   },
 };
 
+const NOT_POSSIBLE = 'This can no longer be done. Tap to see the reminder.';
+
 // The ids of the reminders for which a press waits for its answer.
 const waiting = new Set();
 
@@ -88,19 +90,22 @@ async function sendPress(notification, action) {
   const { reminderId, dueAt, navigate } = notification.data;
   if (waiting.has(reminderId)) return;
   waiting.add(reminderId);
-  const isStored = await isPressStored(reminderId, action, dueAt);
+  const outcome = await outcomeOfPress(reminderId, action, dueAt);
   waiting.delete(reminderId);
-  if (isStored) {
+  if (outcome === 'stored') {
     notification.close();
     return;
   }
   const { failed, again } = ACTS[action];
-  const body = `${notification.body}\n${again}`;
+  const body = `${notification.body}\n${outcome === 'not-possible' ? NOT_POSSIBLE : again}`;
   await show(failed, { body, tag: notification.tag, data: { navigate } });
 }
 
-/** Asks once. Without a clear yes of the server the press counts as not stored. */
-async function isPressStored(reminderId, action, dueAt) {
+/**
+ * Asks once. Gives `stored` only for a clear yes of the server, and `not-possible` where it
+ * says that the reminder is gone or no longer takes this press. An ended login has neither code.
+ */
+async function outcomeOfPress(reminderId, action, dueAt) {
   try {
     const response = await fetch(`/api/reminders/${reminderId}/${action}`, {
       method: 'POST',
@@ -111,12 +116,13 @@ async function isPressStored(reminderId, action, dueAt) {
       redirect: 'manual',
       signal: AbortSignal.timeout(LONGEST_WAIT_MILLISECONDS),
     });
-    if (!response.ok) return false;
-    const { reminder } = await response.json();
-    return reminder.id === reminderId;
+    const { reminder, error } = await response.json();
+    if (response.ok && reminder.id === reminderId) return 'stored';
+    const isRefused = response.status === 404 || response.status === 409;
+    return isRefused && isText(error) ? 'not-possible' : 'not-known';
   } catch {
     // No answer came, or one that is not from the server.
-    return false;
+    return 'not-known';
   }
 }
 

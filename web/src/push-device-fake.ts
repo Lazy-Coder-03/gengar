@@ -45,7 +45,8 @@ export function installPushBrowser({
       }) => subscribe(applicationServerKey),
     ),
   };
-  const registration = { pushManager };
+  const showNotification = vi.fn(async (_title: string, _options: object) => {});
+  const registration = { pushManager, showNotification };
   const serviceWorker = Object.assign(new EventTarget(), {
     register: vi.fn(async () => registration),
     getRegistration: vi.fn(async () => registration),
@@ -64,6 +65,7 @@ export function installPushBrowser({
   return {
     Notification,
     pushManager,
+    showNotification,
     serviceWorker,
     /** As a visit before has left it. */
     subscribe,

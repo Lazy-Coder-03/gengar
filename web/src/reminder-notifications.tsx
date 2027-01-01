@@ -57,6 +57,8 @@ export function ReminderNotifications(props: ReminderNotificationsProps) {
   const isOn = device === 'on';
   const othersOn = (settings?.devicesOn ?? 0) - (isOn ? 1 : 0);
   const hasOthers = othersOn > 0;
+  const hasButton = device === 'on' || device === 'off';
+  const otherDevices = othersOn === 1 ? 'other device' : 'other devices';
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change can take a button away
   useLayoutEffect(() => {
     const pressed = pressedRef.current;
@@ -119,8 +121,11 @@ export function ReminderNotifications(props: ReminderNotificationsProps) {
       <h2 className="memory-list-heading">Notifications</h2>
       <div ref={partRef} className="reminder-row-acts reminder-notifications">
         <div>
-          <p className="reminder-notifications-words">{SENTENCES[device]}</p>
-          {(device === 'on' || device === 'off') && (
+          {/* The line over the list gives it the focus where no button can take it. */}
+          <p className="reminder-notifications-words" tabIndex={hasButton ? undefined : -1}>
+            {SENTENCES[device]}
+          </p>
+          {hasButton && (
             <PressButton
               word={device === 'on' ? 'Turn off' : 'Turn on notifications'}
               isFilled={device === 'off'}
@@ -178,7 +183,7 @@ export function ReminderNotifications(props: ReminderNotificationsProps) {
             <p className="reminder-notifications-words">
               {isOn
                 ? `Notifications are on for ${othersOn + 1} devices.`
-                : `Notifications are on for ${othersOn} other ${othersOn === 1 ? 'device' : 'devices'}.`}
+                : `Notifications are on for ${othersOn} ${otherDevices}.`}
             </p>
             <PressButton
               word="Turn off on the others"

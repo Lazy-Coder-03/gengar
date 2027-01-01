@@ -1,11 +1,19 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { placeOf, test } from './page-test.ts';
 
+// The small browser that Playwright takes without a window shows no notification, and the whole one,
+// which is installed with it, does. It shows them itself, and not on the desktop of who runs this.
+test.use({
+  channel: [({ channel }, use) => use(channel ?? 'chromium'), { scope: 'worker' }],
+  launchOptions: { env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: 'disabled:' } },
+});
+
 const PUBLIC_KEY =
   'BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P_8';
 const ON = 'This device gets notifications.';
 const OFF = 'This device gets no notifications.';
 const NO_DEVICE = 'No device gets notifications. Reminders show only here.';
+const OFF_HERE = 'Notifications were turned off on this device.';
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15';
 
 // The page draws these words as they are, so no day here can pass.
@@ -30,6 +38,7 @@ const COMING = {
 
 type Browser = {
   permission: NotificationPermission;
+  wasTurnedOn?: boolean; // here, at an earlier visit
   isSubscribed?: boolean;
   isSupported?: boolean;
   userAgent?: string;
@@ -38,7 +47,15 @@ type Browser = {
 /** Stands in for what the browser asks the owner and its push service, which no test reaches. */
 async function standInForPush(page: Page, browser: Browser) {
   await page.addInitScript(
-    ({ permission, isSubscribed = false, isSupported = true, userAgent, publicKey }) => {
+    ({
+      permission,
+      wasTurnedOn,
+      isSubscribed = false,
+      isSupported = true,
+      userAgent,
+      publicKey,
+    }) => {
+      if (wasTurnedOn) localStorage.setItem('gengar.notifications-turned-on', 'yes');
       if (userAgent) Object.defineProperty(navigator, 'userAgent', { value: userAgent });
       if (!isSupported) {
         Reflect.deleteProperty(window, 'PushManager');
@@ -79,11 +96,11 @@ async function standInForPush(page: Page, browser: Browser) {
 }
 
 /** Answers for the server, which has this many devices on and keeps what it is told. */
-async function answerServer(page: Page, devicesOn: number) {
+async function answerServer(page: Page, devicesOn: number, reminders: object[] = [COMING]) {
   const settings = { publicKey: PUBLIC_KEY, hideWords: false, devicesOn };
   const sent: string[] = [];
   await page.route('**/api/reminders', (route) =>
-    route.fulfill({ json: { nowWords: 'Thu 31 Dec 2026, 18:04', reminders: [COMING] } }),
+    route.fulfill({ json: { nowWords: 'Thu 31 Dec 2026, 18:04', reminders } }),
   );
   await page.route(/\/api\/push(\/|$)/, (route) => {
     const request = route.request();
@@ -104,6 +121,11 @@ async function answerServer(page: Page, devicesOn: number) {
 /** What scrolls under the bar. */
 function region(page: Page) {
   return page.locator('main').getByRole('group', { name: 'Reminders' });
+}
+
+/** The part at the foot, since the line over the list has a button of the same name. */
+function part(page: Page) {
+  return region(page).locator('.reminder-notifications');
 }
 
 function heightOf(control: Locator) {
@@ -153,6 +175,12 @@ const STATES: { name: string; browser: Browser; devicesOn: number; words: string
     ],
   },
   {
+    name: 'turned off from another device',
+    browser: { permission: 'default', wasTurnedOn: true },
+    devicesOn: 1,
+    words: [OFF_HERE, 'Leave off', OFF, 'Turn on notifications', ...ONE_OTHER],
+  },
+  {
     name: 'blocked',
     browser: { permission: 'denied' },
     devicesOn: 1,
@@ -196,7 +224,7 @@ for (const { name, browser, devicesOn, words } of STATES) {
       }, textSize);
       const choice = page.getByText('Hide the words of a reminder', { exact: true });
       for (const shown of [
-        ...words.map((one) => region(page).getByText(one, { exact: true })),
+        ...words.map((one) => region(page).getByText(one, { exact: true }).last()),
         choice,
         region(page).getByText(/^A locked phone can show the words\./),
       ]) {
@@ -210,7 +238,7 @@ for (const { name, browser, devicesOn, words } of STATES) {
       for (const control of [choice, ...(await region(page).getByRole('button').all())]) {
         expect(await heightOf(control)).toBeGreaterThanOrEqual(44);
       }
-      const filled = region(page).getByRole('button', { name: 'Turn on notifications' });
+      const filled = part(page).getByRole('button', { name: 'Turn on notifications' });
       if (await filled.isVisible()) {
         expect(await heightOf(filled)).toBeGreaterThanOrEqual(48);
       }
@@ -227,7 +255,7 @@ test('turned on and off by its button, which keeps the focus and its place', asy
   await expect(region(page).getByText(NO_DEVICE)).toBeVisible();
   await expect(region(page).getByRole('alert')).toHaveCount(0);
 
-  await region(page).getByRole('button', { name: 'Turn on notifications' }).click();
+  await part(page).getByRole('button', { name: 'Turn on notifications' }).click();
   const turnOff = region(page).getByRole('button', { name: 'Turn off', exact: true });
   await expect(turnOff).toBeFocused();
   await expect(region(page).getByText(ON)).toBeVisible();
@@ -238,8 +266,75 @@ test('turned on and off by its button, which keeps the focus and its place', asy
   await page.keyboard.press('Enter');
   await expect(region(page).getByText(OFF)).toBeVisible();
   await expect(region(page).getByText(NO_DEVICE)).toBeVisible();
-  await expect(region(page).getByRole('button', { name: 'Turn on notifications' })).toBeFocused();
+  await expect(part(page).getByRole('button', { name: 'Turn on notifications' })).toBeFocused();
   expect(sent.at(-1)).toBe('DELETE /api/push/device');
+});
+
+for (const { width, height, textSize } of [
+  { width: 390, height: 844, textSize: '100%' },
+  { width: 320, height: 640, textSize: '200%' },
+]) {
+  test(`the line over forty reminders leads to the part, ${width} px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await standInForPush(page, { permission: 'default' });
+    const reminders = Array.from({ length: 40 }, (_, index) => ({ ...COMING, id: `${index + 1}` }));
+    const { sent } = await answerServer(page, 0, reminders);
+    await openByLink(page);
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    const turnOn = part(page).getByRole('button', { name: 'Turn on notifications' });
+    await expect(turnOn).not.toBeInViewport();
+    const line = region(page).locator('.reminders-page-line');
+    await line.getByRole('button', { name: 'Turn on notifications' }).click();
+    await expect(turnOn).toBeFocused();
+    await expect(turnOn).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('heading', { name: 'Notifications' })).toBeInViewport({ ratio: 1 });
+    await expect(part(page).getByText(OFF)).toBeVisible();
+    expect(sent).toEqual([]);
+  });
+}
+
+for (const { permission, target } of [
+  { permission: 'default', target: 'its button' },
+  { permission: 'denied', target: 'its sentence' },
+] as const) {
+  test(`with the whole page in sight the line marks where it leads: ${target}`, async ({
+    page,
+  }) => {
+    await standInForPush(page, { permission });
+    await answerServer(page, 0);
+    await openByLink(page);
+    const led = part(page)
+      .getByRole('button', { name: 'Turn on notifications' })
+      .or(part(page).getByText(/^Notifications from Gengar are blocked here/));
+    await expect(led).toBeInViewport({ ratio: 1 });
+    const line = region(page).locator('.reminders-page-line');
+    await line.getByRole('button', { name: 'Turn on notifications' }).click();
+    await expect(led).toBeFocused();
+    expect(await led.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+    await expect(line).toBeVisible();
+  });
+}
+
+test('a device that was turned on shows one notification as an example', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['notifications']);
+  await standInForPush(page, { permission: 'default' });
+  await answerServer(page, 0);
+  await openByLink(page);
+  await part(page).getByRole('button', { name: 'Turn on notifications' }).click();
+  await expect(part(page).getByText(ON)).toBeVisible();
+  // Asked for the list while it still shows a new one, Chrome can lose that one.
+  await page.waitForTimeout(300);
+  const shown = await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const all = await registration.getNotifications();
+    return all.map(({ title, body }) => `${title}: ${body}`);
+  });
+  expect(shown).toEqual(['Notifications are on: Reminders come like this.']);
 });
 
 test('the others go off, and the button that is left has the focus', async ({ page }) => {

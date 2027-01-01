@@ -27,6 +27,6 @@ test('the ring of a button has room in the view', () => {
 
 test('the line about no device has room under it', () => {
   expect(stylesheet('reminders-page.css')).toMatch(
-    /\.all-memories > \.reminders-page-no-device \{ margin: 0 0 var\(--space-12\);/,
+    /\.all-memories > \.reminders-page-line \{ margin: 0 0 var\(--space-12\);/,
   );
 });

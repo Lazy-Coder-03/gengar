@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { RemindersPlace } from './chat-address.ts';
@@ -14,13 +14,15 @@ const OFF = 'This device gets no notifications.';
 const BLOCKED =
   "Notifications from Gengar are blocked here: allow them in the browser's settings for this site, or in the phone's settings for the app, then come back.";
 const NO_DEVICE = 'No device gets notifications. Reminders show only here.';
+const OFF_HERE = 'Notifications were turned off on this device.';
+const STOPPED = refusedDevice('Not turned on: this device was turned off.');
 const NOT_SAVED = 'Not saved. Try again.';
 const NOT_REACHED =
   'This browser did not reach its push service. Try again, or use another browser.';
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)';
 
 let api: ReturnType<typeof createPushApiFake>;
-let list: ReturnType<typeof remindersList>['value'];
+let list: ReturnType<typeof remindersList>['value'] | undefined; // none until the first read
 const say = vi.fn();
 const takeBack = vi.fn();
 const onLoginEnded = vi.fn();
@@ -37,6 +39,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  localStorage.clear();
   removePushBrowser();
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });
@@ -84,8 +88,16 @@ async function open({ isAtChat = false } = {}) {
   };
 }
 
+/** In the part itself, since the line over the list has one of the same name. */
 function button(name: string) {
-  return screen.getByRole('button', { name });
+  const [inLine, inPart] = screen.getAllByRole('button', { name });
+  return (inPart ?? inLine) as HTMLElement;
+}
+
+/** In the line over the list. */
+function lineButton(name: string) {
+  const line = document.querySelector<HTMLElement>('.reminders-page-line');
+  return within(line as HTMLElement).getByRole('button', { name });
 }
 
 async function press(control: HTMLElement) {
@@ -145,8 +157,9 @@ test.each<[string, () => void, string, string | undefined]>([
   await open();
   const heading = screen.getByRole('heading', { level: 2, name: 'Notifications' });
   expect(screen.getByText(sentence)).toBeDefined();
-  const names = screen.queryAllByRole('button', { name: /^Turn / }).map((one) => one.textContent);
-  expect(names).toEqual(act ? [act] : []);
+  const part = document.querySelector<HTMLElement>('.reminder-notifications') as HTMLElement;
+  const names = within(part).queryAllByRole('button');
+  expect(names.map((one) => one.textContent)).toEqual(act ? [act] : []);
   // At the foot, and the choice is for all devices, whatever this one can.
   const row = screen.getByText('Call the electrician');
   expect(row.compareDocumentPosition(heading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -263,6 +276,21 @@ test('refused by the owner it says so, and what scrolls takes the focus of the b
   expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Reminders' }));
 });
 
+test('a refusal stays said where a look was still reading', async () => {
+  installPushBrowser({ answer: 'denied' });
+  await open();
+  const before = await api.readPush();
+  const { promise, resolve } = Promise.withResolvers<typeof before>();
+  api.readPush.mockReturnValueOnce(promise);
+  await look();
+  await press(button('Turn on notifications'));
+  expect(screen.getByText(BLOCKED)).toBeDefined();
+  resolve(before);
+  await passPause();
+  expect(screen.getByText(BLOCKED)).toBeDefined();
+  expect(screen.queryByText(OFF)).toBeNull();
+});
+
 test('a press that failed leaves the device off and says so under its button', async () => {
   installPushBrowser();
   api.turnOnDevice.mockResolvedValue(noConnection);
@@ -315,7 +343,8 @@ test('steady taps do not turn the device on and off again', async () => {
   installPushBrowser();
   await open();
   for (let taps = 0; taps < 4; taps += 1) {
-    fireEvent.click(screen.getByRole('button', { name: /^Turn |^Saving/ }));
+    const part = document.querySelector<HTMLElement>('.reminder-notifications') as HTMLElement;
+    fireEvent.click(within(part).getByRole('button', { name: /^Turn |^Saving/ }));
     await act(() => vi.advanceTimersByTimeAsync(300));
   }
   expect(api.turnOffDevice).not.toHaveBeenCalled();
@@ -659,4 +688,215 @@ test('a visit to a chat sends the device and reads no settings for the page', as
   browser.Notification.permission = 'default';
   await look();
   expect(api.readPush).toHaveBeenCalledOnce();
+});
+
+/** Turned on here by its button, while another device is on. */
+async function turnOnHere() {
+  api = createPushApiFake(1);
+  const browser = installPushBrowser();
+  const goTo = await open();
+  serverSays({ devicesOn: 2 });
+  await press(button('Turn on notifications'));
+  expect(screen.getByText(ON)).toBeDefined();
+  return { browser, goTo };
+}
+
+/** Another device turned this one off, which it learns at its next look. */
+async function findItOff() {
+  api.turnOnDevice.mockResolvedValue(STOPPED);
+  serverSays({ devicesOn: 1 });
+  await look();
+  expect(screen.getByText(OFF)).toBeDefined();
+}
+
+test('a device that went off without a press here says so over the list', async () => {
+  const { goTo } = await turnOnHere();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+  await findItOff();
+  const line = screen.getByText(OFF_HERE);
+  expect(line.compareDocumentPosition(screen.getByText('Call the electrician'))).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(line.closest('[role="alert"]')).toBeNull();
+  // It stays over a visit to another page, and until the device is on again.
+  await goTo(undefined);
+  await goTo({});
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+  await press(lineButton('Turn on notifications'));
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+  api.turnOnDevice.mockResolvedValue(saved);
+  serverSays({ devicesOn: 2 });
+  await press(button('Turn on notifications'));
+  expect(screen.getByText(ON)).toBeDefined();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+  // And it is told of the next time too.
+  await findItOff();
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+});
+
+test('a new load of the page still knows that the device was on', async () => {
+  const { browser } = await turnOnHere();
+  cleanup();
+  browser.Notification.permission = 'denied';
+  serverSays({ devicesOn: 1 });
+  await open();
+  expect(screen.getByText(BLOCKED)).toBeDefined();
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+});
+
+test('Leave off puts the line away for good, and what scrolls takes the focus', async () => {
+  await turnOnHere();
+  await findItOff();
+  await press(lineButton('Leave off'));
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Reminders' }));
+  expect(api.turnOffDevice).not.toHaveBeenCalled();
+  cleanup();
+  await open();
+  expect(screen.getByText(OFF)).toBeDefined();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+});
+
+test('a device that was turned off here, or never on, says nothing', async () => {
+  await turnOnHere();
+  api.turnOffDevice.mockResolvedValueOnce(noConnection);
+  await press(button('Turn off'));
+  serverSays({ devicesOn: 1 });
+  await press(button('Turn off'));
+  await look();
+  expect(screen.getByText(OFF)).toBeDefined();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+
+  cleanup();
+  const browser = installPushBrowser({ permission: 'granted' });
+  browser.subscribe(PUBLIC_KEY);
+  await open();
+  await findItOff();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+});
+
+test('a Turn off that failed is no wish to be told nothing', async () => {
+  await turnOnHere();
+  api.turnOffDevice.mockResolvedValue(noConnection);
+  await press(button('Turn off'));
+  await findItOff();
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+});
+
+test('a press in another page of this browser counts here', async () => {
+  await turnOnHere();
+  const kept = { ...localStorage };
+  await findItOff();
+  localStorage.clear();
+  act(() => void window.dispatchEvent(new StorageEvent('storage', { key: null })));
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+  for (const [key, value] of Object.entries(kept)) localStorage.setItem(key, value);
+  act(() => void window.dispatchEvent(new StorageEvent('storage', { key: null })));
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+  // No address and no key of the device.
+  expect(JSON.stringify(kept)).not.toMatch(/push\.example|key-|auth-/);
+});
+
+test('a browser that keeps nothing only loses the line', async () => {
+  for (const act of ['getItem', 'setItem', 'removeItem'] as const) {
+    vi.spyOn(Storage.prototype, act).mockImplementation(() => {
+      throw new DOMException('', 'SecurityError');
+    });
+  }
+  await turnOnHere();
+  await findItOff();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+  api.turnOnDevice.mockResolvedValue(saved);
+  await press(button('Turn on notifications'));
+  expect(screen.getByText(ON)).toBeDefined();
+  await press(button('Turn off'));
+  expect(screen.getByText(OFF)).toBeDefined();
+});
+
+test('no device at all is the one line there is, and it has no Leave off', async () => {
+  await turnOnHere();
+  api.turnOnDevice.mockResolvedValue(STOPPED);
+  serverSays({ devicesOn: 0 });
+  await look();
+  expect(screen.getByText(NO_DEVICE)).toBeDefined();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Leave off' })).toBeNull();
+});
+
+test('without a reminder the line says it too, since no device else would', async () => {
+  list = remindersList([]).value;
+  await turnOnHere();
+  api.turnOnDevice.mockResolvedValue(STOPPED);
+  serverSays({ devicesOn: 0 });
+  await look();
+  expect(screen.queryByText(NO_DEVICE)).toBeNull();
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+});
+
+test.each([
+  ['its button', () => installPushBrowser(), () => button('Turn on notifications')],
+  [
+    'its sentence where it has no button, and not the checkbox',
+    () => installPushBrowser({ permission: 'denied' }),
+    () => screen.getByText(BLOCKED),
+  ],
+])('the line leads to the part and asks the browser nothing: %s', async (_name, arrange, first) => {
+  api = createPushApiFake(0);
+  const browser = arrange();
+  await open();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  fireEvent.click(lineButton('Turn on notifications'));
+  // Also after a tap, or the press would seem to do nothing where the whole page is in sight.
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true, focusVisible: true });
+  expect(document.activeElement).toBe(first());
+  const shown = vi.mocked(HTMLElement.prototype.scrollIntoView).mock.contexts;
+  expect(shown).toContain(screen.getByRole('heading', { name: 'Notifications' }));
+  expect(shown.at(-1)).toBe(first());
+  expect(browser.Notification.requestPermission).not.toHaveBeenCalled();
+  expect(api.turnOnDevice).not.toHaveBeenCalled();
+});
+
+test('before the browser has answered, and before the list, there is no line', async () => {
+  await turnOnHere();
+  cleanup();
+  render(<App place={{}} />);
+  expect(screen.getByText('Call the electrician')).toBeDefined();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+  await findItOff();
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+  cleanup();
+  list = undefined;
+  await open();
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+});
+
+test('before the browser has said how it stands, the line gives the focus to what scrolls', async () => {
+  api = createPushApiFake(0);
+  installPushBrowser({ permission: 'granted' }).serviceWorker.getRegistration.mockReturnValue(
+    new Promise(() => {}),
+  );
+  await open();
+  const inLine = lineButton('Turn on notifications');
+  inLine.focus();
+  fireEvent.click(inLine);
+  expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Reminders' }));
+});
+
+test('a press on the line, or after it has gone, can come too soon', async () => {
+  await turnOnHere();
+  api.turnOnDevice.mockResolvedValue(STOPPED);
+  serverSays({ devicesOn: 1 });
+  act(() => void window.dispatchEvent(new Event('focus')));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  fireEvent.click(lineButton('Leave off'));
+  expect(screen.getByText(OFF_HERE)).toBeDefined();
+  await passPause();
+  fireEvent.click(lineButton('Leave off'));
+  expect(screen.queryByText(OFF_HERE)).toBeNull();
+  fireEvent.click(checkbox());
+  expect(api.setHideWords).not.toHaveBeenCalled();
+  await passPause();
+  fireEvent.click(checkbox());
+  await passPause();
+  expect(api.setHideWords).toHaveBeenCalledOnce();
 });

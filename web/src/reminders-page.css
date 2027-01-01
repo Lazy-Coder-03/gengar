@@ -5,8 +5,22 @@
 }
 
 .all-memories > .reminders-page-gone,
-.all-memories > .reminders-page-no-device {
+.all-memories > .reminders-page-line {
   margin: 0 0 var(--space-12);
+}
+
+/* The words of the text button stand under those of the sentence. */
+.reminders-page-line-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  margin-top: var(--space-4);
+  padding-left: calc(20px + var(--space-8));
+}
+
+.reminders-page-line-buttons > .all-memories-export {
+  margin: 0 0 0 calc(-1 * var(--space-8));
+  text-align: left;
 }
 
 /* Beside the strip a phone held sideways leaves less height than the memories page asks for here. */

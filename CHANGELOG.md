@@ -5,6 +5,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 ## Unreleased
 
 - Gengar can notify you of a reminder, also when it is closed. Turn it on at the foot of the Reminders page, on each device. Done and Snooze are on the notification where the browser has buttons there, and a tap opens the reminder. You can hide the words, so that a locked phone shows only that something was due. A lost phone can be turned off from any other browser. On an iPhone or iPad this works once Gengar is on the home screen (#547).
+- After you turn on notifications, the device shows one at once, so you see how a reminder comes. A phone that no longer gets notifications, as after you turned it off from another device, says so at the top of the Reminders page (#549).
 
 ## 0.7.0 (2027-01-01)
 

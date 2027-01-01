@@ -223,7 +223,9 @@ test('a press anywhere on a closed row opens it where it stands', async ({ page 
   await tapAt(page, await middleOf(first.getByText('Mon 4')));
   await expect(first.getByRole('button', { name: 'Pause' })).toBeVisible();
   await page.waitForTimeout(500);
-  await tapAt(page, await middleOf(row(page, 'Second').getByText('Every year')));
+  const second = row(page, 'Second').getByText('Every year');
+  await second.scrollIntoViewIfNeeded();
+  await tapAt(page, await middleOf(second));
   await expect(row(page, 'Second').getByRole('button', { name: 'Pause' })).toBeInViewport();
   await expect(first.getByRole('button')).toHaveCount(1);
 });
@@ -267,6 +269,8 @@ test('the keyboard marks one as done, and the focus shows on the next', async ({
   await page.waitForTimeout(500);
   await page.keyboard.press('Tab');
   await expect(region(page).getByRole('button', { name: 'New reminder' })).toBeFocused();
+  // In the line about no device.
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(doneButton(page, 'one')).toBeFocused();
   await page.keyboard.press('Enter');
