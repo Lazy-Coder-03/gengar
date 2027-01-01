@@ -1,0 +1,86 @@
+.loop-runs-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.loop-runs-list > li + li {
+  border-top: 1px solid var(--color-line);
+}
+
+/* It reaches outside the column, so that its words start where the heading does. */
+.loop-runs-list-link {
+  display: block;
+  min-height: 44px;
+  margin: 0 calc(-1 * var(--space-8));
+  padding: var(--space-12) var(--space-8);
+  border-radius: var(--radius-8);
+  color: var(--color-text);
+  text-decoration: none;
+  transition: background-color var(--motion-instant);
+}
+
+/* Inside the row, clear of the line between two rows. */
+.loop-runs-list-link:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The cost stands at the right end, or drops under the time where there is no room for both. */
+.loop-runs-list-first {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--space-12);
+  color: var(--color-text-muted);
+}
+
+.loop-runs-list-result {
+  display: block;
+}
+
+/* The run that needs an answer stands out, in the build of the loop's own state. */
+.loop-runs-list-result[data-is-waiting] {
+  display: flex;
+  gap: var(--space-8);
+  color: var(--color-danger);
+}
+
+.loop-runs-list-result > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* The whole words are in the run itself. */
+.loop-runs-list-result > .memory-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.loop-runs-list + .loop-runs-list-failure {
+  display: flex;
+  gap: var(--space-8);
+  margin: var(--space-12) 0 0;
+  color: var(--color-danger);
+}
+
+.loop-runs-list-failure > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.loop-runs-list ~ .loop-runs-list-more {
+  margin-top: var(--space-16);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .loop-runs-list-link:hover {
+    background: var(--color-selected);
+  }
+}
+
+.loop-runs-list-link:active {
+  background: var(--color-line);
+}
