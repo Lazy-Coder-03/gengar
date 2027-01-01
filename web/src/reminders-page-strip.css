@@ -33,6 +33,7 @@
   grid-area: 1 / 1;
   min-width: 0;
   margin: 0;
+  overflow-wrap: anywhere;
   animation: reminders-page-strip-fade var(--motion-feedback);
 }
 
@@ -46,12 +47,11 @@
 .reminders-page-strip-words[data-is-cut="true"] {
   display: -webkit-box;
   overflow: hidden;
-  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
-.reminders-page-strip-words > .memory-text {
+.reminders-page-strip-words .memory-text {
   display: inline;
   overflow: visible;
   clip-path: none;
@@ -59,6 +59,11 @@
 
 .reminders-page-strip-act {
   color: var(--color-text-muted);
+}
+
+/* A failure is in its colour as a whole. */
+.chat-list-failure-line .reminders-page-strip-act {
+  color: inherit;
 }
 
 @media (min-width: 56.25em) {

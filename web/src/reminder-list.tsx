@@ -21,6 +21,7 @@ type ReminderListProps = {
   presses: RowPresses;
   onToggle(id: string): void;
   onPress(reminder: Reminder, act: ReminderAct): void;
+  onEdit(reminder: Reminder): void;
 };
 
 /** Each part with the reminders in the order that they are given in. */
@@ -47,6 +48,7 @@ export function ReminderList(props: ReminderListProps) {
               press={presses[reminder.id]}
               onToggle={() => props.onToggle(reminder.id)}
               onPress={(act) => props.onPress(reminder, act)}
+              onEdit={() => props.onEdit(reminder)}
             />
           ))}
         </ul>

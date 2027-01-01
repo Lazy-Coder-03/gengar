@@ -1,7 +1,7 @@
 import type { Reminder, ReminderDone, RemindersApi, SnoozeLength } from './reminders-types.ts';
 import type { Answer } from './types.ts';
 
-/** What a button of an open row does. */
+/** What a button of an open row asks of the server at once. */
 export type ReminderAct = 'done' | SnoozeLength | 'pause' | 'resume' | 'delete';
 
 export const WORDS_OF_ACT: Record<ReminderAct, string> = {
@@ -17,11 +17,16 @@ export const WORDS_OF_ACT: Record<ReminderAct, string> = {
 /** In the order of the row. */
 export function actsOf(reminder: Reminder): ReminderAct[] {
   const { state, repeat, snoozeLengths } = reminder;
-  if (state === 'done' || state === 'deleted') return [];
+  if (isEnded(reminder)) return [];
   const acts: ReminderAct[] = [];
   if (state === 'due' || state === 'snoozed') acts.push('done', ...snoozeLengths);
   if (repeat !== 'none') acts.push(isPaused(reminder) ? 'resume' : 'pause');
   return [...acts, 'delete'];
+}
+
+/** It comes no more unless it is set again. */
+export function isEnded({ state }: Reminder): boolean {
+  return state === 'done' || state === 'deleted';
 }
 
 /** A repeating one that is due tells it only by having no next time. */

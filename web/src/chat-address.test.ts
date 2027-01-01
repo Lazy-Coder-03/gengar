@@ -520,3 +520,90 @@ test('a chat made behind the reminders leaves their address, and Back leads to i
   expect(location.pathname).toBe('/chats/9');
   expect(page.current.chatId).toBe('9');
 });
+
+/** At the list of the reminders with a form open over it, whose closing is counted. */
+function openForm(address = '/reminders') {
+  const page = loadPage('/chats/7');
+  history.pushState({ step: 'list' }, '', address);
+  act(() => void window.dispatchEvent(new PopStateEvent('popstate')));
+  const close = vi.fn();
+  act(() => page.current.formStep.add(close));
+  expect(history.state).not.toEqual({ step: 'list' });
+  return { page, close, place: page.current.reminders };
+}
+
+/** Until the browser has told of each step. */
+async function waitForHistory() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+}
+
+test.each(['Back', 'leaving'])('after %s the form, Forward stays at the list', async (way) => {
+  const { page, close, place } = openForm();
+  if (way === 'Back') history.back();
+  else act(() => page.current.formStep.leave());
+  await waitForHistory();
+  expect(close).toHaveBeenCalledTimes(way === 'Back' ? 1 : 0);
+  expect(history.state).toEqual({ step: 'list' });
+  // The same place, so that the list keeps its open row.
+  expect(page.current.reminders).toBe(place);
+
+  history.forward();
+  await waitForHistory();
+  expect(history.state).toEqual({ step: 'list' });
+  expect(page.current.reminders).toBe(place);
+  history.back();
+  await waitForHistory();
+  expect(location.pathname).toBe('/chats/7');
+});
+
+test('the form is left once, also when it is asked for twice', async () => {
+  const { page } = openForm();
+  const back = vi.spyOn(history, 'back');
+  act(() => {
+    page.current.formStep.leave();
+    page.current.formStep.leave();
+  });
+  expect(back).toHaveBeenCalledOnce();
+  await waitForHistory();
+  expect(history.state).toEqual({ step: 'list' });
+});
+
+test('a form is left also after another step kept the browser from leaving the one before', () => {
+  const { page } = openForm();
+  const back = vi.spyOn(history, 'back').mockImplementation(() => {});
+  act(() => page.current.formStep.leave());
+  act(() => page.current.openChat('8'));
+  act(() => page.current.formStep.add(() => {}));
+  act(() => page.current.formStep.leave());
+  expect(back).toHaveBeenCalledTimes(2);
+});
+
+test.each(['/chats/8', '/reminders/12'])(
+  'Back from %s leads past the step of a form to the list, as a new place',
+  async (next) => {
+    const { page, close, place } = openForm();
+    await goTo(next);
+    history.back();
+    await waitForHistory();
+    expect(history.state).toEqual({ step: 'list' });
+    expect(page.current.reminders).toEqual({});
+    expect(page.current.reminders).not.toBe(place);
+    expect(close).not.toHaveBeenCalled();
+  },
+);
+
+test('a page loaded over a form hears that it is back at the list, however soon', () => {
+  history.pushState({ isReminderForm: true }, '', '/reminders');
+  const back = vi.spyOn(history, 'back').mockImplementation(() => {
+    history.replaceState(null, '');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  const { result } = renderHook(() => useChatAddress(), { reactStrictMode: true });
+  expect(back).toHaveBeenCalledOnce();
+  expect(history.state).toBeNull();
+  // Later forms are left as any other.
+  act(() => result.current.formStep.add(() => {}));
+  act(() => result.current.formStep.leave());
+  expect(back).toHaveBeenCalledTimes(2);
+  expect(history.state).toBeNull();
+});

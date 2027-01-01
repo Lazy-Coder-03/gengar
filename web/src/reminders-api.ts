@@ -34,6 +34,8 @@ const WORDS_OF_STATE = {
 export function createRemindersApi(): RemindersApi {
   return {
     readReminders: () => ask('GET', '/api/reminders', remindersList),
+    createReminder: (wish) => ask('POST', '/api/reminders', changedReminder, wish),
+    changeReminder: (id, wish) => ask('PUT', `/api/reminders/${id}`, changedReminder, wish),
     markReminderDone: (id, dueAt) =>
       ask('POST', `/api/reminders/${id}/done`, reminderDone, { dueAt }),
     snoozeReminder: (id, dueAt, length) =>

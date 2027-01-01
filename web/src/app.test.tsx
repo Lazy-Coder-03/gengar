@@ -12458,6 +12458,69 @@ describe('the reminders', () => {
     expect(column().queryByRole('link', { current: 'page' })).toBeNull();
   });
 
+  test('a login that ends over the open form loads nothing anew, and does once it is left', async () => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([plants]));
+    await openPage('/reminders');
+    await waitForButton();
+    await press(within(region()).getByRole('button', { name: 'New reminder' }));
+    const words = screen.getByLabelText<HTMLInputElement>('What');
+    fireEvent.change(words, { target: { value: 'Repot the fern' } });
+    remindersApi.readReminders.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    expect(reload).not.toHaveBeenCalled();
+    expect(words.value).toBe('Repot the fern');
+    expect(within(region()).getByRole('alert').textContent).toBe(
+      'Your login has ended. Logging in again drops what you typed here.',
+    );
+    await waitForButton();
+    await press(within(region()).getByRole('button', { name: 'Cancel' }));
+    await lookAtPage();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  test('Back leads from the form to the open row, and from a chat past the form', async () => {
+    async function goBack() {
+      await act(async () => {
+        history.back();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    }
+    const newReminder = () => within(region()).getByRole('button', { name: 'New reminder' });
+    const row = () => within(region()).getByRole('button', { name: 'Water the plants' });
+    remindersApi.readReminders.mockResolvedValue(remindersList([plants]));
+    await openPage('/chats/1');
+    await goTo('/reminders');
+    await waitForButton();
+    await press(row());
+    await waitForButton();
+    await press(newReminder());
+    await goBack();
+    expect(screen.queryByRole('form', { name: 'New reminder' })).toBeNull();
+    expect(row().getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(newReminder());
+
+    await waitForButton();
+    await press(newReminder());
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/chats/1');
+    await goBack();
+    expect(history.state).toBeNull();
+    expect(row()).toBeDefined();
+
+    // Another address of the reminders is a new place, as always.
+    await waitForButton();
+    await press(newReminder());
+    await goTo('/reminders/3');
+    const isMarked = () => within(region()).getByRole('listitem').dataset.isMarked;
+    expect(isMarked()).toBe('true');
+    await goBack();
+    expect(document.location.pathname).toBe('/reminders');
+    expect(isMarked()).toBe('false');
+    expect(history.state).toBeNull();
+    await goBack();
+    expect(document.location.pathname).toBe('/chats/1');
+  });
+
   test.each<[string, string]>([
     ['a chat', '/chats/1'],
     ['the memories', '/memories'],

@@ -22,6 +22,8 @@ function page(props: Partial<ComponentProps<typeof RemindersPage>> = {}) {
         readAfterChange={async () => {}}
         say={() => {}}
         takeBack={() => {}}
+        noteForm={() => {}}
+        formStep={{ add: () => {}, leave: () => {} }}
         {...props}
       />
     </StrictMode>
@@ -42,10 +44,10 @@ test('the page says once whose time its times are, over its parts', () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-test('empty: one sentence, and nothing to press', () => {
+test('empty: one sentence, and under it the way to the first one', () => {
   render(page({ list: none }));
-  expect(region().textContent).toBe('No reminders yet.');
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(region().textContent).toBe('No reminders yet.New reminder');
+  expect(screen.getAllByRole('button')).toHaveLength(1);
 });
 
 test('a list with only ended reminders is not empty', () => {

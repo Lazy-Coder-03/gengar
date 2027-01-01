@@ -72,13 +72,7 @@ export function useReminders(
     const firstWithChange = newestRead.current + 1;
     await read();
     if (newestListed.current >= firstWithChange) return;
-    setReminders(({ list, ...others }) => ({
-      ...others,
-      list: list && {
-        ...list,
-        reminders: list.reminders.map((one) => (one.id === changed.id ? changed : one)),
-      },
-    }));
+    setReminders(({ list, ...others }) => ({ ...others, list: list && withChange(list, changed) }));
   }
 
   /** The notice goes while a try is under way, so that a second failure is told anew. */
@@ -88,4 +82,13 @@ export function useReminders(
   }
 
   return { ...reminders, retry, readAgain: read, readAfterChange };
+}
+
+/** A new one stands last in its part until the next read. */
+function withChange(list: RemindersList, changed: Reminder): RemindersList {
+  const { reminders } = list;
+  if (!reminders.some(({ id }) => id === changed.id)) {
+    return { ...list, reminders: [...reminders, changed] };
+  }
+  return { ...list, reminders: reminders.map((one) => (one.id === changed.id ? changed : one)) };
 }

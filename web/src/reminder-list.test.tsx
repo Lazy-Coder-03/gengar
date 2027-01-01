@@ -36,6 +36,7 @@ function show(reminders: Reminder[]) {
       presses={{}}
       onToggle={() => {}}
       onPress={() => {}}
+      onEdit={() => {}}
     />,
   );
 }

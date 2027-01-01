@@ -78,6 +78,8 @@ export function remindersList(reminders: Reminder[]): { ok: true; value: Reminde
 export function createRemindersApiFake() {
   return {
     readReminders: vi.fn<RemindersApi['readReminders']>(async () => remindersList([])),
+    createReminder: vi.fn<RemindersApi['createReminder']>(async () => noConnection),
+    changeReminder: vi.fn<RemindersApi['changeReminder']>(async () => noConnection),
     markReminderDone: vi.fn<RemindersApi['markReminderDone']>(async () => noConnection),
     snoozeReminder: vi.fn<RemindersApi['snoozeReminder']>(async () => noConnection),
     pauseReminder: vi.fn<RemindersApi['pauseReminder']>(async () => noConnection),

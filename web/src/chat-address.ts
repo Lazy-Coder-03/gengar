@@ -1,12 +1,21 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 
 const LAST_CHAT = 'gengar.lastChat';
+/** Marks the step of the history at which the form of a reminder is open over the list. */
+const FORM_STEP = { isReminderForm: true };
 
 /** All memories, in the view the page takes or the one the owner chose, or one memory. */
 export type MemoriesPlace = { view: 'auto' | 'map' | 'list' } | { memoryId: string };
 
 /** The list of the reminders, with one of them named or none. */
 export type RemindersPlace = { reminderId?: string };
+
+/** Opening the form of a reminder is a step at the same address, which Back undoes. */
+export type FormStep = {
+  add(onBack: () => void): void;
+  /** For a form that closes in another way than by Back. */
+  leave(): void;
+};
 
 /** What the page shows in the place of the chat. One of the two at most. */
 type PlaceOverChat = { memories?: MemoriesPlace; reminders?: RemindersPlace };
@@ -35,11 +44,42 @@ export function useChatAddress(onBackOrForward?: () => void) {
   // The chat behind became another one. The step before still has the old address.
   const changeBehind = useRef<{ from: string | undefined; to: string | undefined }>(undefined);
   const tellOfBackOrForward = useEffectEvent(() => onBackOrForward?.());
+  const closeForm = useRef<() => void>(undefined); // while one is open
+  const isLeavingForm = useRef(false);
+
+  const addFormStep = useCallback((onBack: () => void) => {
+    history.pushState(FORM_STEP, '');
+    closeForm.current = onBack;
+    isLeavingForm.current = false;
+  }, []);
+
+  /** The browser goes back a moment later, and a second call until then would lead too far. */
+  const leaveFormStep = useCallback(() => {
+    closeForm.current = undefined;
+    if (isLeavingForm.current || !isAtFormStep()) return;
+    isLeavingForm.current = true;
+    history.back();
+  }, []);
+
+  /** Whether the step was only one between a form and its list, which keeps its place. */
+  const followFormStep = useEffectEvent((): boolean => {
+    const close = closeForm.current;
+    const isOfForm = close !== undefined || isLeavingForm.current || isAtFormStep();
+    isLeavingForm.current = false;
+    // No form is open at a step that was reached by Back or Forward.
+    leaveFormStep();
+    const before = overChat.reminders;
+    const now = remindersFromAddress();
+    if (!isOfForm || !before || !now || before.reminderId !== now.reminderId) return false;
+    close?.();
+    return true;
+  });
 
   useEffect(() => {
     // The page has one listener for both. A browser lets React draw between two, and drawing puts a
     // new listener in the place of the second, which is then never called.
     function followAddress() {
+      if (followFormStep()) return;
       tellOfBackOrForward();
       setOverChat(overChatFromAddress());
       if (isOverChat()) return;
@@ -51,8 +91,10 @@ export function useChatAddress(onBackOrForward?: () => void) {
       setChatId(chatFromAddress());
     }
     window.addEventListener('popstate', followAddress);
+    // The page was loaded anew over a form.
+    leaveFormStep();
     return () => window.removeEventListener('popstate', followAddress);
-  }, []);
+  }, [leaveFormStep]);
 
   // The new chat forgets the last one however it was reached, so that a reload there stays there.
   useEffect(() => {
@@ -114,6 +156,7 @@ export function useChatAddress(onBackOrForward?: () => void) {
     memories: overChat.memories,
     reminders: overChat.reminders,
     isLoadedAtBareAddress,
+    formStep: { add: addFormStep, leave: leaveFormStep } satisfies FormStep,
     openChat,
     openNewChat,
     replaceWithChat: (id: string) => replaceChat(id),
@@ -167,6 +210,10 @@ function overChatFromAddress(): PlaceOverChat {
 function isOverChat(): boolean {
   const { memories, reminders } = overChatFromAddress();
   return memories !== undefined || reminders !== undefined;
+}
+
+function isAtFormStep(): boolean {
+  return history.state?.isReminderForm === true;
 }
 
 function remindersFromAddress(): RemindersPlace | undefined {
