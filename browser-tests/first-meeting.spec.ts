@@ -88,7 +88,7 @@ for (const { at, width, textSize } of SIZES) {
     // The room is there before the server has answered.
     await expect(foot.getByRole('button', { name: ROW })).toHaveCount(0);
     const before = await places();
-    expect(before).toHaveLength(4);
+    expect(before).toHaveLength(5);
     for (const { height } of before) expect(height).toBeGreaterThanOrEqual(44);
     answer();
     const all: [string, object][] = [
@@ -104,7 +104,7 @@ for (const { at, width, textSize } of SIZES) {
       await expect(row).toBeVisible();
       expect(await places()).toEqual(before);
       expect(await row.evaluate((part) => part.scrollWidth - part.clientWidth)).toBe(0);
-      expect((await boxOf(row)).height).toBeCloseTo(before[1]?.height ?? 0, 0);
+      expect((await boxOf(row)).height).toBeCloseTo(before[2]?.height ?? 0, 0);
     }
   });
 }

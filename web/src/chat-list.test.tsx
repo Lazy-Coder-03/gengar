@@ -52,8 +52,10 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
       onMove={() => {}}
       onOpenMenu={() => {}}
       isAtMemories={false}
+      isAtReminders={false}
       onOpenChat={() => {}}
       onOpenMemories={() => {}}
+      onOpenReminders={() => {}}
       isMeetingStarting={false}
       hasMeetingFailed={false}
       onOpenMeeting={() => {}}
@@ -435,26 +437,32 @@ test.each(['Archived', 'Always allowed commands', 'Back'])(
   },
 );
 
-test('Memories is a link that opens them here, or in a new tab with a modifier key', () => {
-  const onOpenMemories = vi.fn();
-  render(list({ onOpenMemories }));
-  const link = screen.getByRole('link', { name: 'Memories' });
-  expect(link.getAttribute('href')).toBe('/memories');
+test.each([
+  ['Memories', '/memories', 'onOpenMemories'],
+  ['Reminders', '/reminders', 'onOpenReminders'],
+])('%s is a link that opens them here, or in a new tab with a modifier key', (name, href, prop) => {
+  const onOpen = vi.fn();
+  render(list({ [prop]: onOpen }));
+  const link = screen.getByRole('link', { name });
+  expect(link.getAttribute('href')).toBe(href);
   expect(link.getAttribute('aria-current')).toBeNull();
   link.addEventListener('click', (event) => event.preventDefault(), { once: true });
   fireEvent.click(link, { ctrlKey: true });
-  expect(onOpenMemories).not.toHaveBeenCalled();
+  expect(onOpen).not.toHaveBeenCalled();
   expect(fireEvent.click(link)).toBe(false);
-  expect(onOpenMemories).toHaveBeenCalledOnce();
+  expect(onOpen).toHaveBeenCalledOnce();
 });
 
-test('at the memories their link alone is marked as open', () => {
-  render(list({ isAtMemories: true }));
-  const link = screen.getByRole('link', { name: 'Memories' });
+test.each([
+  ['Memories', { isAtMemories: true }],
+  ['Reminders', { isAtReminders: true }],
+])('at their page the link %s alone is marked as open', (name, place) => {
+  render(list(place));
+  const link = screen.getByRole('link', { name });
   expect(screen.getAllByRole('link', { current: 'page' })).toEqual([link]);
 });
 
-test('a press on Memories closes the drawer', () => {
+test.each(['Memories', 'Reminders'])('a press on %s closes the drawer', (name) => {
   const onClose = vi.fn();
   HTMLDialogElement.prototype.showModal = vi.fn();
   render(
@@ -462,21 +470,23 @@ test('a press on Memories closes the drawer', () => {
       {list()}
     </ChatListDrawer>,
   );
-  fireEvent.click(screen.getByRole('link', { name: 'Memories', hidden: true }));
+  fireEvent.click(screen.getByRole('link', { name, hidden: true }));
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-test('the foot has Memories, the first meeting, Archived and Always allowed commands', () => {
+test('the foot has Reminders, Memories, the first meeting, Archived and Always allowed commands', () => {
   render(list({ meetingWords: 'Start the first meeting' }));
   const foot = footButton().parentElement as HTMLElement;
   const rows = Array.from(foot.querySelectorAll('.chat-list-foot-row'));
   expect(rows.map((row) => row.textContent)).toEqual([
+    'Reminders',
     'Memories',
     'Start the first meeting',
     'Archived',
     'Always allowed commands',
   ]);
-  expect(rows[3]?.className).toBe(rows[2]?.className);
+  expect(rows[1]?.className).toBe(rows[0]?.className);
+  expect(rows[4]?.className).toBe(rows[3]?.className);
 });
 
 test('the row of the first meeting keeps its room until its words are known', () => {

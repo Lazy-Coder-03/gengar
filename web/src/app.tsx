@@ -485,14 +485,16 @@ export function App(props: AppProps) {
   }, [isGone, chatId, closeMenuOf]);
 
   const returnShowsRing = useFocusOnReturn(isChatBehind);
-  const isMemoriesLinkPressed = useRef(false);
+  const isPageLinkPressed = useRef(false);
   // After the frame has given the focus to what scrolls, and the drawer to what opened it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each step takes the focus once
   useEffect(() => {
-    if (isMemoriesLinkPressed.current) {
-      isMemoriesLinkPressed.current = false;
-      document.querySelector<HTMLElement>('.memories-page')?.focus({ focusVisible: false });
-    }
+    if (!isPageLinkPressed.current) return;
+    isPageLinkPressed.current = false;
+    document.querySelector<HTMLElement>('.memories-page')?.focus({ focusVisible: false });
+  }, [memoriesPlace, remindersPlace]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each step takes the focus once
+  useEffect(() => {
     returnToOpened(memoriesVisits);
   }, [memoriesPlace]);
   const lengthsBehind = useLengthsBehindPage(chat.messages, isChatBehind);
@@ -601,10 +603,18 @@ export function App(props: AppProps) {
 
   function openMemories() {
     // Where all of them are open already, the press leads nowhere, and no later step is its own.
-    isMemoriesLinkPressed.current = !memoriesPlace || 'memoryId' in memoriesPlace;
+    isPageLinkPressed.current = !memoriesPlace || 'memoryId' in memoriesPlace;
     hideNoticeOfLeftPage();
     settleOnLeavingPage();
     address.openMemories();
+  }
+
+  function openReminders() {
+    // As at the memories.
+    isPageLinkPressed.current = remindersPlace?.reminderId !== undefined || !remindersPlace;
+    hideNoticeOfLeftPage();
+    settleOnLeavingPage();
+    address.openReminders();
   }
 
   function leaveForChat() {
@@ -975,6 +985,7 @@ export function App(props: AppProps) {
     onOpenMenu: openRowMenu,
     onOpenChat: openListedChat,
     onOpenMemories: openMemories,
+    onOpenReminders: openReminders,
     onOpenMeeting: pressMeetingRow,
     onNewChat: startNewChat,
     onRetry: reloadList,
@@ -1190,6 +1201,7 @@ export function App(props: AppProps) {
       lateBackup={lateBackup}
       openChatId={shownChatId}
       isAtMemories={memoriesPlace !== undefined}
+      isAtReminders={remindersPlace !== undefined}
       meetingWords={firstMeeting.words}
       isMeetingStarting={firstMeeting.isStarting}
       hasMeetingFailed={firstMeeting.hasFailed}

@@ -27,7 +27,7 @@ import './chat-list.css';
 // From this width the list is a column of the page.
 const WIDE = '(min-width: 56.25em)';
 // A press on one of these shows something else beside the list.
-const LEAVES_LIST = '.chat-list-row, .chat-list-new, .chat-list-memories';
+const LEAVES_LIST = '.chat-list-row, .chat-list-new, .chat-list-page-link';
 
 // What the list that a menu was opened in does for it.
 export type RowMenuActs = {
@@ -49,6 +49,7 @@ export type ChatListProps = {
   openChatId?: string;
   // The page shows all memories or one of them.
   isAtMemories: boolean;
+  isAtReminders: boolean;
   // What a press on the row of the first meeting does. Missing until the server has said it.
   meetingWords?: string;
   isMeetingStarting: boolean;
@@ -65,6 +66,7 @@ export type ChatListProps = {
   onOpenMenu(chat: ChatSummary, opener: string, acts: RowMenuActs): void;
   onOpenChat(chatId: string): void;
   onOpenMemories(): void;
+  onOpenReminders(): void;
   onNewChat(): void;
   onRetry(): void;
 };
@@ -149,11 +151,11 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
     opener.current?.focus();
   }
 
-  function openMemories(event: MouseEvent) {
+  function openHere(event: MouseEvent, onOpen: () => void) {
     // A press with a modifier key asks the browser for a new tab or window.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    props.onOpenMemories();
+    onOpen();
   }
 
   function openMeeting() {
@@ -253,10 +255,18 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
       )}
       <div className="chat-list-foot">
         <a
-          className="chat-list-foot-row chat-list-memories"
+          className="chat-list-foot-row chat-list-page-link"
+          href="/reminders"
+          aria-current={props.isAtReminders ? 'page' : undefined}
+          onClick={(event) => openHere(event, props.onOpenReminders)}
+        >
+          Reminders
+        </a>
+        <a
+          className="chat-list-foot-row chat-list-page-link"
           href="/memories"
           aria-current={props.isAtMemories ? 'page' : undefined}
-          onClick={openMemories}
+          onClick={(event) => openHere(event, props.onOpenMemories)}
         >
           Memories
         </a>

@@ -107,15 +107,15 @@ test('the sentence of a failed start is unseen in its room while the next one is
   expect(declared('.chat-list-meeting-failure[data-waiting]')).toContain('visibility: hidden;');
 });
 
-test('Memories looks like the rows beside it, and has the fill of an open row at its page', () => {
-  const link = declared('.chat-list-memories');
+test('the links of the foot look like the rows beside them, with the fill of an open row at their page', () => {
+  const link = declared('.chat-list-page-link');
   expect(link).toContain('text-decoration: none;');
   // A link does not put its words in the middle of its height by itself, as a button does.
   expect(link).toContain('align-items: center;');
-  const current = declared('.chat-list-memories[aria-current="page"]');
+  const current = declared('.chat-list-page-link[aria-current="page"]');
   expect(current).toContain('background: var(--color-selected);');
   expect(current).toContain('font-weight: 500;');
-  expect(usualRules).toContain('.chat-list-memories[aria-current="page"]:hover');
+  expect(usualRules).toContain('.chat-list-page-link[aria-current="page"]:hover');
 });
 
 test('a name from right to left is cut at its end, on the element that sets its direction', () => {

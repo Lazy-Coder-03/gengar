@@ -12444,18 +12444,31 @@ describe('the reminders', () => {
     return screen.getByRole('group', { name: 'Reminders' });
   }
 
-  test('they stand in the place of the chat, and no link leads to them yet', async () => {
+  function link() {
+    return column().getByRole('link', { name: 'Reminders' });
+  }
+
+  test('their link opens them in the place of the chat', async () => {
     remindersApi.readReminders.mockResolvedValue(remindersList([electrician]));
     await openPage('/chats/1');
-    expect(screen.queryByRole('link', { name: 'Reminders' })).toBeNull();
-    await goTo('/reminders');
+    await press(link());
+    expect(document.location.pathname).toBe('/reminders');
+    expect(document.activeElement).toBe(region());
     expect(title()).toBe('Reminders');
     expect(document.title).toBe('Reminders – Gengar');
     expect(within(region()).getByText('Call the electrician')).toBeDefined();
     expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Messages' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
-    expect(column().queryByRole('link', { current: 'page' })).toBeNull();
+    expect(column().getAllByRole('link', { current: 'page' })).toEqual([link()]);
+  });
+
+  test('their link leads from one reminder to the list, and the focus to what scrolls', async () => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([oven]));
+    await openPage('/reminders/2');
+    await press(link());
+    expect(document.location.pathname).toBe('/reminders');
+    expect(document.activeElement).toBe(region());
   });
 
   test('a login that ends over the open form loads nothing anew, and does once it is left', async () => {
@@ -12472,6 +12485,10 @@ describe('the reminders', () => {
     expect(within(region()).getByRole('alert').textContent).toBe(
       'Your login has ended. Logging in again drops what you typed here.',
     );
+    // Where it stands open, its link leads nowhere and drops nothing.
+    await press(link());
+    expect(words.isConnected).toBe(true);
+
     await waitForButton();
     await press(within(region()).getByRole('button', { name: 'Cancel' }));
     await lookAtPage();
