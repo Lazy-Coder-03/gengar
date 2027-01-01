@@ -21,6 +21,7 @@ import {
   NothingToCompactError,
   PaidCallRefusedError,
   ReplyEndedError,
+  RunChatError,
   SendIdReusedError,
   SHOWN_CHARACTERS,
   type Store,
@@ -2523,6 +2524,7 @@ databaseTest('a read chat holds its commands', async () => {
     isAlwaysAllowed: false,
     explanation: null,
     usedByToolCallId: null,
+    loopClosed: null,
     createdAt: (await readCommand(allowedId)).created_at,
     decidedAt: null,
   };
@@ -3478,6 +3480,9 @@ async function addRunChat() {
   return { loopId, chatId };
 }
 
+const deleteLoop = (loopId: string, age: string) =>
+  pool.query('update loops set deleted_at = now() - $2::interval where id = $1', [loopId, age]);
+
 async function addPaidCalls(chatId: string) {
   const replyId = await startReplyIn(chatId);
   await store.finishReply({ replyId, status: 'done', session });
@@ -3486,7 +3491,8 @@ async function addPaidCalls(chatId: string) {
 }
 
 databaseTest('a removed run stays counted', async () => {
-  const { chatId } = await addRunChat();
+  const { loopId, chatId } = await addRunChat();
+  await deleteLoop(loopId, '7 days');
   const ownersChatId = await store.createChat();
   await addPaidCalls(ownersChatId);
   const cost = await store.readCostSince(new Date(0));
@@ -3505,14 +3511,54 @@ databaseTest('a removed run stays counted', async () => {
   ]);
 });
 
-databaseTest('the run row goes with its chat', async () => {
-  const { chatId } = await addRunChat();
+databaseTest('the removal of a run chat still works', async () => {
+  const { loopId, chatId } = await addRunChat();
   const other = await addRunChat();
+  await deleteLoop(loopId, '7 days');
   await store.deleteChat(chatId);
   const { rows } = await pool.query('select loop_id, chat_id from loop_runs');
   expect(rows).toEqual([{ loop_id: other.loopId, chat_id: other.chatId }]);
   expect(await store.hasChat(chatId)).toBe(false);
   expect((await pool.query('select from loops')).rowCount).toBe(2);
+});
+
+databaseTest("the store refuses the owner's delete of a run chat", async () => {
+  const { loopId, chatId } = await addRunChat();
+  const before = await readAllTables();
+  await expect(store.deleteChat(chatId)).rejects.toThrow(RunChatError);
+  // Until then the loop can be set again, and its month counts what this run cost.
+  await deleteLoop(loopId, '6 days 23 hours');
+  await expect(store.deleteChat(chatId)).rejects.toThrow(RunChatError);
+  expect(await readAllTables()).toEqual(before);
+  expect((await pool.query('select from loop_runs')).rowCount).toBe(1);
+});
+
+databaseTest('the store refuses to clear a run chat', async () => {
+  const { chatId } = await addRunChat();
+  await pool.query('update chats set has_read_code = true where id = $1', [chatId]);
+  const before = await readAllTables();
+  await expect(store.clearChat(chatId)).rejects.toThrow(RunChatError);
+  expect(await readAllTables()).toEqual(before);
+});
+
+databaseTest('a waiting command of a run tells when its loop is closed', async () => {
+  const { loopId, chatId } = await addRunChat();
+  const replyId = await startReplyIn(chatId);
+  const commandId = await addWaiting(commandIn(chatId, replyId));
+  const readLoopClosed = async () =>
+    (await store.readChat(chatId))?.at(-1)?.commands[0]?.loopClosed;
+  await pool.query("update loop_runs set state = 'waiting', result = null, ended_at = null");
+  expect(await readLoopClosed()).toBeNull();
+  await pool.query('update loops set ended_at = now() where id = $1', [loopId]);
+  expect(await readLoopClosed()).toBe('ended');
+  await deleteLoop(loopId, '0 days');
+  expect(await readLoopClosed()).toBe('deleted');
+  // Set again, which brings back the loop but not this run.
+  await pool.query('update loops set ended_at = null, deleted_at = null');
+  await pool.query("update loop_runs set state = 'ended', result = 'closed', ended_at = now()");
+  expect(await readLoopClosed()).toBe('run_ended');
+  await store.denyCommand(commandId, new Date());
+  expect(await readLoopClosed()).toBeNull();
 });
 
 databaseTest('a chat is deleted once, also from two tabs at the same time', async () => {

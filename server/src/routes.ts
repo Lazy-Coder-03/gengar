@@ -40,6 +40,7 @@ import {
   FilesTooLargeError,
   NothingToCompactError,
   PaidCallRefusedError,
+  RunChatError,
   SendIdReusedError,
   type Store,
 } from './store.ts';
@@ -277,6 +278,7 @@ export function addChatRoutes(
       | 'unarchiveChat'
       | 'readChat'
       | 'hasChat'
+      | 'isRunChat'
       | 'readChatMemories'
       | 'readMemorySaves'
       | 'readReply'
@@ -330,6 +332,15 @@ export function addChatRoutes(
     } catch (error) {
       console.error(`The meaning model could not be woken (${errorKind(error)})`);
     }
+  }
+
+  /**
+   * Before the act, because the delete of a chat stops its reply before the store can refuse it. A
+   * clear needs none of this: the store refuses it before anything else.
+   */
+  async function refuseRunChat(request: FastifyRequest<WithId>) {
+    const chatId = plainId(request.params.id);
+    if (await store.isRunChat(chatId)) throw new RunChatError(`Chat ${chatId} is a run of a loop`);
   }
 
   // Runs before the app closes its connections, and event streams with them.
@@ -386,7 +397,7 @@ export function addChatRoutes(
 
       deletion.delete<WithId & { Body: ConfirmationBody }>(
         '/api/chats/:id',
-        { schema: { params: idSchema, body: confirmationSchema } },
+        { schema: { params: idSchema, body: confirmationSchema }, preHandler: refuseRunChat },
         async (request, reply) => {
           const { body } = request;
           const confirmed = body
@@ -435,7 +446,7 @@ export function addChatRoutes(
 
     routes.post<WithId>(
       '/api/chats/:id/archive',
-      { schema: { params: idSchema } },
+      { schema: { params: idSchema }, preHandler: refuseRunChat },
       async (request, reply) => {
         const isArchived = await store.archiveChat(plainId(request.params.id), new Date());
         if (!isArchived) return reply.code(404).send({ error: NO_SUCH_CHAT });
@@ -445,7 +456,7 @@ export function addChatRoutes(
 
     routes.post<WithId>(
       '/api/chats/:id/unarchive',
-      { schema: { params: idSchema } },
+      { schema: { params: idSchema }, preHandler: refuseRunChat },
       async (request, reply) => {
         const isUnarchived = await store.unarchiveChat(plainId(request.params.id));
         if (!isUnarchived) return reply.code(404).send({ error: NO_SUCH_CHAT });
@@ -458,6 +469,7 @@ export function addChatRoutes(
       {
         bodyLimit: MESSAGE_BODY_LIMIT,
         schema: { params: idSchema, body: messageSchema },
+        preHandler: refuseRunChat,
       },
       async (request, reply) => {
         const refusal = whyAgentCannotSend();
@@ -483,7 +495,7 @@ export function addChatRoutes(
 
     routes.post<WithId & { Body: ActBody }>(
       '/api/chats/:id/compact',
-      { schema: { params: idSchema, body: actSchema } },
+      { schema: { params: idSchema, body: actSchema }, preHandler: refuseRunChat },
       async (request, reply) => {
         const refusal = whyAgentCannotSend();
         if (refusal) return reply.code(503).send({ error: refusal });
@@ -899,6 +911,10 @@ function sendError(error: FastifyError, _request: FastifyRequest, reply: Fastify
   }
   if (error instanceof ChatBusyError) {
     return reply.code(409).send({ error: 'This chat already has a reply running' });
+  }
+  if (error instanceof RunChatError) {
+    const message = 'This chat is a run of a loop. It takes no message and cannot be changed';
+    return reply.code(409).send({ error: message });
   }
   if (error instanceof ChatMovedOnError) {
     return reply.code(409).send({ error: 'This chat has a newer message' });

@@ -137,6 +137,11 @@ export type Command = {
   explanation: string | null;
   /** The tool call that used it. Null when it is not used, or when that call was never stored. */
   usedByToolCallId: string | null;
+  /**
+   * Why a command that waits in a run of a loop can no longer be allowed. Else null. `run_ended` is
+   * that of a loop that goes on, such as one that was set again.
+   */
+  loopClosed: 'ended' | 'deleted' | 'run_ended' | null;
   createdAt: Date;
   decidedAt: Date | null;
 };
@@ -175,6 +180,8 @@ export class ChatBusyError extends Error {
 export class ReplyEndedError extends Error {}
 export class SendIdReusedError extends Error {}
 export class NothingToCompactError extends Error {}
+/** The chat is a run of a loop, which the owner neither writes in nor changes. */
+export class RunChatError extends Error {}
 /** The chat has a newer message than the one that the page knew as the last. */
 export class ChatMovedOnError extends Error {}
 /** Its message is for the page. */
@@ -266,7 +273,8 @@ export type Store = {
   ): Promise<ModelChoice & { replyId: string; sessionId: string }>;
   /**
    * Ends the chat's session and marks the place. Every message stays. The chat then counts as one
-   * that has read no code and holds no other text.
+   * that has read no code and holds no other text. That of a run is refused: what it said after it
+   * read code would else reach the next run.
    */
   clearChat(chatId: string, asked?: { lastMessageId?: string }): Promise<void>;
   /**
@@ -291,6 +299,8 @@ export type Store = {
   /** False when there is no such chat. */
   unarchiveChat(chatId: string): Promise<boolean>;
   hasChat(chatId: string): Promise<boolean>;
+  /** Whether it is the chat of a run of a loop. False when there is no such chat. */
+  isRunChat(chatId: string): Promise<boolean>;
   /** The memories that a delete of the chat would take, and those that would stay. */
   readChatMemories(chatId: string): Promise<ChatMemories>;
   /** The saves that the chat made, the oldest first, as they stand now. */
@@ -299,7 +309,8 @@ export type Store = {
    * Deletes the chat with all that belongs to it, also the row of the run it may be. What it cost
    * stays, without the chat, and so do its sessions, until `forgetSession`. A chat with a running
    * reply is refused, and so is one whose memories to delete are not exactly those that `confirmed`
-   * decides on.
+   * decides on. The chat of a run is refused until 7 days after the delete of its loop, since its cost
+   * would else no longer count for the limit of the loop.
    */
   deleteChat(chatId: string, confirmed?: ConfirmedMemories): Promise<void>;
   /** The sessions of deleted chats, whose files may still be there. */
@@ -335,6 +346,7 @@ export type Store = {
   }): Promise<number>;
   /** Each gets an estimate of its cost, as one that ends without a session. */
   markRunningRepliesInterrupted(): Promise<number>;
+  /** Without the chats of the runs of loops. */
   listChats(): Promise<ChatSummary[]>;
   readChat(chatId: string): Promise<ChatMessage[] | undefined>;
   /** Undefined when the chat has a title already, or no finished reply yet. */
@@ -556,6 +568,8 @@ export function createStore(pool: Pool): Store {
     clearChat(chatId, { lastMessageId } = {}) {
       return inTransaction(pool, async (client) => {
         await lockChat(client, chatId);
+        const { isRun } = await readRunFacts(client, chatId);
+        if (isRun) throw new RunChatError(`Chat ${chatId} is a run of a loop`);
         await refuseBusyChat(client, chatId);
         await refuseChatThatMovedOn(client, chatId, lastMessageId);
         // An empty chat has nothing to clear, and neither has one just cleared.
@@ -620,6 +634,14 @@ export function createStore(pool: Pool): Store {
       return rowCount === 1;
     },
 
+    async isRunChat(chatId) {
+      const { rowCount } = await pool.query(
+        'select from chats where id = $1 and loop_id is not null',
+        [chatId],
+      );
+      return rowCount === 1;
+    },
+
     readChatMemories(chatId) {
       return readChatMemories(pool, chatId);
     },
@@ -635,15 +657,12 @@ export function createStore(pool: Pool): Store {
           chatId,
         ]);
         await lockChat(client, chatId);
+        const { isRun, isLoopGone } = await readRunFacts(client, chatId);
+        if (isRun && !isLoopGone) throw new RunChatError(`Chat ${chatId} is a run of a loop`);
         // The end of a running reply brings its cost, which must be stored first.
         await refuseBusyChat(client, chatId);
         // Before the messages, because the sources of the memories refer to them.
         await deleteMemoriesOfChat(client, chatId, confirmed);
-        const chat = await client.query(
-          'select loop_id is not null as "isRun" from chats where id = $1',
-          [chatId],
-        );
-        const { isRun } = chat.rows[0];
         const { rows } = await client.query(
           `select command from commands where chat_id = $1
            union select input->>'command' from tool_calls
@@ -820,6 +839,7 @@ export function createStore(pool: Pool): Store {
          from chats left join lateral
            (select id, text from messages where chat_id = chats.id order by id limit 1) as opening
            on true
+         where loop_id is null
          order by chats.id desc`,
         [BLANKS],
       );
@@ -926,6 +946,14 @@ export function createStore(pool: Pool): Store {
                  and tool_calls.call_id = used_by_call_id
                order by tool_calls.id limit 1
              ),
+             'loopClosed', case when status = 'waiting' then (
+               select case
+                 when deleted_at is not null then 'deleted'
+                 when loops.ended_at is not null then 'ended'
+                 when state = 'ended' then 'run_ended'
+               end
+               from loop_runs join loops on loops.id = loop_id where loop_runs.chat_id = $1
+             ) end,
              'createdAt', created_at, 'decidedAt', decided_at
            ) order by id) as commands
            from commands where chat_id = $1 group by reply_id
@@ -1417,6 +1445,20 @@ async function lockChat(client: PoolClient, chatId: string): Promise<string | un
   ]);
   if (!rows[0]) throw new ChatNotFoundError(`Chat ${chatId} does not exist`);
   return rows[0].session_id ?? undefined;
+}
+
+/** Of a chat that exists. A loop is gone 7 days after its delete, and can then not be set again. */
+async function readRunFacts(
+  client: PoolClient,
+  chatId: string,
+): Promise<{ isRun: boolean; isLoopGone: boolean }> {
+  const { rows } = await client.query(
+    `select loop_id is not null as "isRun",
+       coalesce(deleted_at <= now() - interval '7 days', false) as "isLoopGone"
+     from chats left join loops on loops.id = loop_id where chats.id = $1`,
+    [chatId],
+  );
+  return rows[0];
 }
 
 async function refuseBusyChat(client: PoolClient, chatId: string) {

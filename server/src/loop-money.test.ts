@@ -61,6 +61,10 @@ async function addChat(loopId: string | null = null): Promise<string> {
   return rows[0].id;
 }
 
+/** The store deletes the chat of a run only once its loop is gone. */
+const makeLoopGone = (loopId: string) =>
+  pool.query("update loops set deleted_at = now() - interval '7 days' where id = $1", [loopId]);
+
 async function addEndedRun(loopId: string): Promise<string> {
   const chatId = await addChat(loopId);
   await pool.query(
@@ -402,6 +406,7 @@ databaseTest('counted after the removal', async () => {
   expect(await money.monthOfAll()).toBe(1.5);
   expect(await store.readCostSince(CYCLE_START)).toBe(13.5);
 
+  await makeLoopGone(loopId);
   await store.deleteChat(chatId);
   await store.deleteChat(ownersChatId);
   expect(await money.monthOfAll()).toBe(1.5);
@@ -411,6 +416,7 @@ databaseTest('counted after the removal', async () => {
 databaseTest('a removal and the acts on its loop at once, 100 rounds', MANY_ROUNDS, async () => {
   const store = createStore(pool);
   const loopId = await addLoop(50);
+  await makeLoopGone(loopId);
   for (let round = 0; round < 100; round += 1) {
     const chatId = await addEndedRun(loopId);
     await addReply(chatId, 0.01);
@@ -432,6 +438,7 @@ databaseTest('a removal waits for no row of a loop but that of the run', async (
   const loopId = await addLoop();
   const firstChatId = await addEndedRun(loopId);
   const secondChatId = await addEndedRun(loopId);
+  await makeLoopGone(loopId);
   let isFirstGone = false;
   let secondRemoval: Promise<void> | undefined;
   await inTransaction(pool, async (client) => {

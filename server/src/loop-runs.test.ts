@@ -265,6 +265,10 @@ databaseTest('one run from two starts', MANY_ROUNDS, async () => {
     await pool.query("update messages set status = 'done', cost_usd = 0 where id = $1", [
       await readReplyId(chatId),
     ]);
+    // The store deletes the chat of a run only once its loop is gone.
+    await pool.query("update loops set deleted_at = now() - interval '7 days' where id = $1", [
+      loopId,
+    ]);
     // They take the same rows.
     const atOnce = await Promise.allSettled([
       loopRuns.settle(chatId),

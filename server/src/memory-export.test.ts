@@ -257,6 +257,24 @@ databaseTest('every current memory stands in the zip with its dates and its chat
   expect(read['no-topic.md']).toContain('- Pinned: yes\n- Source: its chat was deleted\n');
 });
 
+databaseTest('no run chat', async () => {
+  const chat = await openChat('The garden');
+  const run = await openChat();
+  await remember(chat, 'Plans to paint the shed');
+  await remember(run, 'Plans to paint the shed');
+  const loop = await pool.query(
+    `insert into loops (name, task, when_kind, last_day, next_run_at, made_at)
+     values ('Beans', 'Look at the beans', 'self', '2027-03-31', $1, $1) returning id`,
+    [NOW],
+  );
+  await pool.query('update chats set loop_id = $2 where id = $1', [run.chatId, loop.rows[0].id]);
+
+  const text = (await exported())['no-topic.md'] ?? '';
+  expect(text.match(/- Source: .*/g)).toEqual([
+    `- Source: [The garden](${ORIGIN}/chats/${chat.chatId})`,
+  ]);
+});
+
 databaseTest('a memory without a source says why, also from an older version', async () => {
   const fact = await insertTestMemory(pool, { text: 'Rows on Sundays' });
   const newerFact = await insertTestMemory(pool, { text: 'Keeps bees' });
