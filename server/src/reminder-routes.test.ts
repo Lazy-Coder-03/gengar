@@ -337,15 +337,17 @@ databaseTest('a time that is no longer due changes nothing', async () => {
   await expectRefused(id, dueAt);
 });
 
-databaseTest('the page is told of words set beside other text, until they are new', async () => {
-  const id = await make(once);
-  await pool.query('update reminders set made_beside_other_text = true where id = $1', [id]);
-  expect((await list()).reminders).toMatchObject([{ id, madeBesideOtherText: true }]);
-  const later = await ask('PUT', `/${id}`, { ...once, time: '10:00' });
-  expect(later.body.reminder.madeBesideOtherText).toBe(true);
-  const renamed = await ask('PUT', `/${id}`, { ...once, words: 'Call the plumber' });
-  expect(renamed.body.reminder.madeBesideOtherText).toBe(false);
-});
+databaseTest(
+  'the page is told of words set beside other text, until they are saved here',
+  async () => {
+    const id = await make(once);
+    await pool.query('update reminders set made_beside_other_text = true where id = $1', [id]);
+    expect((await list()).reminders).toMatchObject([{ id, madeBesideOtherText: true }]);
+    const saved = await ask('PUT', `/${id}`, once);
+    expect(saved.body.reminder.madeBesideOtherText).toBe(false);
+    expect((await list()).reminders).toMatchObject([{ id, madeBesideOtherText: false }]);
+  },
+);
 
 databaseTest('what cannot be done now is refused with its sentence', async () => {
   const daily = await make({ ...once, repeat: 'day' });

@@ -7,6 +7,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - When you go back to a chat by keyboard, what you type goes on after the message you had begun, not before its first word (#566).
 - When this browser cannot reach its push service, Turn on notifications no longer makes the page say that your other device can be this one (#571).
 - After Show reminder, or another link in a chat, Back and Back to chat lead to that link again, not to the end of the chat (#574).
+- A reminder that was set beside text that is not yours asks you to check its words. Save changes in Edit now says that they are right, also without a change, and the line goes (#572).
 
 ## 0.9.0 (2027-01-01)
 
