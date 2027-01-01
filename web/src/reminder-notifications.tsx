@@ -58,7 +58,6 @@ export function ReminderNotifications(props: ReminderNotificationsProps) {
   const othersOn = (settings?.devicesOn ?? 0) - (isOn ? 1 : 0);
   const hasOthers = othersOn > 0;
   const hasButton = device === 'on' || device === 'off';
-  const otherDevices = othersOn === 1 ? 'other device' : 'other devices';
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change can take a button away
   useLayoutEffect(() => {
     const pressed = pressedRef.current;
@@ -121,8 +120,9 @@ export function ReminderNotifications(props: ReminderNotificationsProps) {
       <h2 className="memory-list-heading">Notifications</h2>
       <div ref={partRef} className="reminder-row-acts reminder-notifications">
         <div>
-          {/* The line over the list gives it the focus where no button can take it. */}
-          <p className="reminder-notifications-words" tabIndex={hasButton ? undefined : -1}>
+          {/* The line over the list gives it the focus where no button can take it. It can always
+              have it, so that it keeps it when a button comes. */}
+          <p className="reminder-notifications-words" tabIndex={-1}>
             {SENTENCES[device]}
           </p>
           {hasButton && (
@@ -183,7 +183,7 @@ export function ReminderNotifications(props: ReminderNotificationsProps) {
             <p className="reminder-notifications-words">
               {isOn
                 ? `Notifications are on for ${othersOn + 1} devices.`
-                : `Notifications are on for ${othersOn} ${otherDevices}.`}
+                : sentenceOfOthers(othersOn, push.canBeCounted)}
             </p>
             <PressButton
               word="Turn off on the others"
@@ -203,6 +203,16 @@ export function ReminderNotifications(props: ReminderNotificationsProps) {
       </div>
     </>
   );
+}
+
+/** For a device that is not on. `canBeThisOne` where the server can still have it from before. */
+function sentenceOfOthers(devicesOn: number, canBeThisOne: boolean): string {
+  if (canBeThisOne) {
+    return devicesOn === 1
+      ? 'Notifications are still set for 1 device, which can be this one from before.'
+      : `Notifications are still set for ${devicesOn} devices, which can include this one from before.`;
+  }
+  return `Notifications are on for ${devicesOn} other ${devicesOn === 1 ? 'device' : 'devices'}.`;
 }
 
 type PressButtonProps = {

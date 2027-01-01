@@ -85,7 +85,10 @@ async function standInForPush(page: Page, browser: Browser) {
       PushManager.prototype.subscribe = async (options) =>
         subscribe(String(options?.applicationServerKey)) as PushSubscription;
       let allowed = permission;
-      Object.defineProperty(Notification, 'permission', { get: () => allowed });
+      Object.defineProperty(Notification, 'permission', {
+        configurable: true,
+        get: () => allowed,
+      });
       Notification.requestPermission = async () => {
         allowed = 'granted';
         return allowed;
@@ -178,7 +181,14 @@ const STATES: { name: string; browser: Browser; devicesOn: number; words: string
     name: 'turned off from another device',
     browser: { permission: 'default', wasTurnedOn: true },
     devicesOn: 1,
-    words: [OFF_HERE, 'Leave off', OFF, 'Turn on notifications', ...ONE_OTHER],
+    words: [
+      OFF_HERE,
+      'Leave off',
+      OFF,
+      'Turn on notifications',
+      'Notifications are still set for 1 device, which can be this one from before.',
+      'Turn off on the others',
+    ],
   },
   {
     name: 'blocked',
@@ -317,6 +327,24 @@ for (const { permission, target } of [
   });
 }
 
+test('the sentence keeps the focus when notifications are allowed again', async ({ page }) => {
+  await standInForPush(page, { permission: 'denied' });
+  await answerServer(page, 0);
+  await openByLink(page);
+  const line = region(page).locator('.reminders-page-line');
+  await line.getByRole('button', { name: 'Turn on notifications' }).click();
+  await expect(part(page).getByText(/^Notifications from Gengar are blocked here/)).toBeFocused();
+  // The owner allows them in the settings and comes back.
+  await page.evaluate(() => {
+    Object.defineProperty(Notification, 'permission', { get: () => 'default' });
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(part(page).getByRole('button', { name: 'Turn on notifications' })).toBeVisible();
+  await expect(part(page).getByText(OFF)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(part(page).getByRole('button', { name: 'Turn on notifications' })).toBeFocused();
+});
+
 test('a device that was turned on shows one notification as an example', async ({
   page,
   context,
@@ -388,6 +416,15 @@ test('a button keeps its height while it saves, and the focus after it is in sig
   const saving = region(page).getByRole('button', { name: 'Saving' });
   await expect(saving).toBeVisible();
   expect(await heightOf(saving)).toBe(before);
+  // The one word stands in the middle of the room that the two lines keep.
+  const room = await saving.evaluate((element) => {
+    const word = document.createRange();
+    word.selectNodeContents(element.querySelector('span') as HTMLElement);
+    const { top, bottom } = element.getBoundingClientRect();
+    const { top: wordTop, bottom: wordBottom } = word.getBoundingClientRect();
+    return { over: wordTop - top, under: bottom - wordBottom };
+  });
+  expect(Math.abs(room.over - room.under)).toBeLessThanOrEqual(1);
 
   answer();
   const turnOff = region(page).getByRole('button', { name: 'Turn off', exact: true });

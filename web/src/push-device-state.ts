@@ -12,7 +12,7 @@ import {
   turnOffPushOfOthers,
   turnOnPush,
 } from './push-device.ts';
-import { useTurnedOnHere } from './push-device-mark.ts';
+import { useDeviceMark } from './push-device-mark.ts';
 import type { Answer } from './types.ts';
 
 type PushKnown = {
@@ -29,6 +29,8 @@ export type Push = PushKnown & {
   waitsFor?: PushPress; // stays over a visit to another page
   /** It was turned on here, and is not on, without a press here that asked for that. */
   isOffUnasked: boolean;
+  /** It was turned on here and not turned off here since, so the server can have it. */
+  canBeCounted: boolean;
   leaveOff(): void;
   // None for a press that did not count, as another waited.
   turnOn(): Promise<Outcome | undefined>;
@@ -49,7 +51,7 @@ export function usePush(
 ): Push {
   const [known, setKnown] = useState<PushKnown>({});
   const [waitsFor, setWaitsFor] = useState<PushPress>();
-  const { isTurnedOn, noteTurnedOn } = useTurnedOnHere();
+  const { mark, keepMark } = useDeviceMark();
   const isPressWaiting = useRef(false); // at once, where the state above is drawn later
   const isLookWaiting = useRef(false);
   const isStarted = useRef(false);
@@ -63,7 +65,10 @@ export function usePush(
   });
 
   const inTurn = useCallback(<Value>(work: () => Promise<Value>): Promise<Value> => {
-    const done = lastInTurn.current.then(work);
+    // The tabs have one subscription between them. Without locks a browser has no push either.
+    const inLock = () =>
+      'locks' in navigator ? navigator.locks.request('gengar.push-device', work) : work();
+    const done = lastInTurn.current.then(inLock);
     lastInTurn.current = done;
     return done;
   }, []);
@@ -131,7 +136,7 @@ export function usePush(
       async () => {
         const problem = await work();
         if (problem !== undefined) return { problem };
-        noteTurnedOn(wished === 'on');
+        keepMark(wished === 'on' ? 'yes' : undefined);
         return { device: wished };
       },
       (before) => before,
@@ -141,8 +146,9 @@ export function usePush(
   return {
     ...known,
     waitsFor,
-    isOffUnasked: isTurnedOn && known.device !== undefined && known.device !== 'on',
-    leaveOff: () => noteTurnedOn(false),
+    isOffUnasked: mark === 'yes' && known.device !== undefined && known.device !== 'on',
+    canBeCounted: mark !== undefined,
+    leaveOff: () => keepMark('left-off'),
     async turnOn() {
       // Within the press, since some browsers ask only there. The owner can leave it unanswered, so
       // until then nothing waits.

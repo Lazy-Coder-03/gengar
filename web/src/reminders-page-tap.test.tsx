@@ -123,6 +123,8 @@ test('a tap over a form shows the row, and its button brings back what was typed
   // Also after the way back to the list.
   await goTo({});
   expect(screen.queryByRole('button', { name: 'New reminder' })).toBeNull();
+  const button = screen.getByRole('button', { name: 'Go on with the new reminder' });
+  expect(button.parentElement?.dataset.stays).toBe('true');
   await press('Go on with the new reminder');
   expect(words().value).toBe('Repot the fern');
   expect(document.activeElement).toBe(words());
@@ -213,6 +215,16 @@ test.each(['at the row', 'at the list'])(
     expect(words().value).toBe('');
   },
 );
+
+test('the button of a laid aside reminder keeps the focus once its save is answered', async () => {
+  const { answer } = await tapOverPress();
+  const button = screen.getByRole('button', { name: 'Go on with the new reminder' });
+  button.focus();
+  serverHas(electrician, plants, fern);
+  await answer({ ok: true, value: fern });
+  expect(screen.getByRole('button', { name: 'New reminder' })).toBe(button);
+  expect(document.activeElement).toBe(button);
+});
 
 test.each(['at the row', 'at the list'])(
   'a save that fails after the tap is told %s, and the form keeps the text',

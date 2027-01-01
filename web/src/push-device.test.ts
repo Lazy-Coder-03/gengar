@@ -151,6 +151,8 @@ describe('at each visit', () => {
   test.each([
     ['no connection', noConnection],
     ['the login has ended', loginEnded],
+    ['a server that is not ready', refusedDevice('Not ready', 503)],
+    ['a device that the server cannot read', refusedDevice('Not a device', 400)],
   ])('%s turns nothing off', async (_name, answer) => {
     const browser = installPushBrowser({ permission: 'granted' });
     browser.subscribe(PUBLIC_KEY);

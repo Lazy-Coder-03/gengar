@@ -5,6 +5,8 @@ import { createPushApiFake, PUBLIC_KEY, refusedDevice, saved } from './push-api-
 import { installPushBrowser, removePushBrowser } from './push-device-fake.ts';
 import { usePush } from './push-device-state.ts';
 
+const OTHER_KEY = PUBLIC_KEY.replace('BAEC', 'BAED');
+
 let api: ReturnType<typeof createPushApiFake>;
 
 beforeEach(() => {
@@ -34,6 +36,31 @@ test('the device is sent at the start and at each look, and a stopped one no mor
   await look();
   expect(api.turnOnDevice).toHaveBeenCalledTimes(3);
   expect(browser.Notification.requestPermission).not.toHaveBeenCalled();
+});
+
+test('two tabs that meet a new key at once leave one address at the server', async () => {
+  const browser = installPushBrowser({ permission: 'granted' });
+  const addresses = new Set([browser.subscribe(OTHER_KEY).endpoint]);
+  // Answers that take unlike times, so that the steps of the two tabs fall between each other.
+  let wait = 0;
+  function pause() {
+    wait = (wait + 3) % 7;
+    return new Promise((resolve) => setTimeout(resolve, wait));
+  }
+  api.turnOnDevice.mockImplementation(async ({ endpoint }) => {
+    await pause();
+    addresses.add(endpoint);
+    return saved;
+  });
+  api.turnOffDevice.mockImplementation(async (endpoint) => {
+    await pause();
+    addresses.delete(endpoint);
+    return saved;
+  });
+  const tabs = [1, 2].map(() => renderHook(() => usePush(api, undefined, () => {})));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(tabs.map(({ result }) => result.current.device)).toEqual(['on', 'on']);
+  expect([...addresses]).toEqual([browser.subscription()?.endpoint]);
 });
 
 test('looks that come while one is on its way wait for it, and are one', async () => {

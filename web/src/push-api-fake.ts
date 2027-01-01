@@ -7,10 +7,10 @@ export const PUBLIC_KEY =
 
 export const saved = { ok: true, value: undefined } as const;
 
-/** As the server refuses a device. */
-export function refusedDevice(sentence: string) {
+/** As the server refuses a device, with the code for one that is stopped or too many at first. */
+export function refusedDevice(sentence: string, status = 409) {
   const body = { error: sentence };
-  return { ok: false, failure: { kind: 'refused', status: 409, sentence, body } } as const;
+  return { ok: false, failure: { kind: 'refused', status, sentence, body } } as const;
 }
 
 /** The server with this many devices on, which takes every press. */

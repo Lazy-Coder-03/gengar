@@ -1,41 +1,45 @@
 import { useCallback, useEffect, useState } from 'react';
 
-// Says only that it is so, since an address or a key of the device is no business of the storage.
+// Says only what was pressed, since an address or a key of the device is no business of the storage.
 const KEY = 'gengar.notifications-turned-on';
 
+/** `yes` after Turn on, and `left-off` after Leave off. A press on Turn off leaves nothing. */
+type Mark = 'yes' | 'left-off';
+
 /**
- * Whether notifications were turned on in this browser, and neither turned off nor left off here
- * since. A browser that keeps nothing says no.
+ * Whether notifications were turned on in this browser and not turned off here since, and whether the
+ * owner has then left them off. A browser that keeps nothing has no mark.
  */
-export function useTurnedOnHere() {
-  const [isTurnedOn, setIsTurnedOn] = useState(readMark);
+export function useDeviceMark() {
+  const [mark, setMark] = useState(readMark);
 
   useEffect(() => {
     // The browser tells only of what other pages changed.
     function handleStorage() {
-      setIsTurnedOn(readMark());
+      setMark(readMark());
     }
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  const noteTurnedOn = useCallback((isOn: boolean) => {
+  const keepMark = useCallback((pressed: Mark | undefined) => {
     try {
-      if (isOn) localStorage.setItem(KEY, 'yes');
+      if (pressed) localStorage.setItem(KEY, pressed);
       else localStorage.removeItem(KEY);
     } catch {
-      // The browser refuses its storage, and only the line over the list is lost.
+      // The browser refuses its storage, and only what the page says by the mark is lost.
     }
-    setIsTurnedOn(readMark());
+    setMark(readMark());
   }, []);
 
-  return { isTurnedOn, noteTurnedOn };
+  return { mark, keepMark };
 }
 
-function readMark(): boolean {
+function readMark(): Mark | undefined {
   try {
-    return localStorage.getItem(KEY) !== null;
+    const kept = localStorage.getItem(KEY);
+    return kept === 'yes' || kept === 'left-off' ? kept : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
