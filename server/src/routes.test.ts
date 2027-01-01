@@ -26,6 +26,8 @@ import {
   SCRIPTED_PIECES_WITH_STEPS,
   SCRIPTED_USAGE,
 } from './model.ts';
+import { createPushDevices, type PushDevices } from './push-devices.ts';
+import { createPushKey } from './push-key.ts';
 import { createReminders, type Reminders } from './reminders.ts';
 import { createReplies, type Replies, type ReplyListener } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
@@ -90,6 +92,7 @@ function open(
     meetingLists?: Pick<MeetingLists, 'current'>;
     meetingSaving?: MeetingSaving;
     reminders?: Reminders;
+    pushDevices?: PushDevices;
     wakeMeaningModel?: () => void;
     lastBackupPath?: string;
   } = {},
@@ -3133,6 +3136,21 @@ databaseTest('the reminder routes come with the store', async () => {
   expect(listed.statusCode).toBe(200);
   expect(listed.headers['cache-control']).toBe('no-store');
   expect(listed.json()).toEqual({ nowWords: 'Thu 31 Dec 2026, 18:04', reminders: [] });
+});
+
+databaseTest('the push routes come with the devices', async () => {
+  const { publicKey } = await createPushKey({ pool }).read();
+  const mode = { name: 'development', pushService: undefined } as const;
+  const pushDevices = createPushDevices({ pool, mode, now: () => new Date() });
+  const answersWith = async (parts: { pushDevices?: PushDevices }) => {
+    const { app } = open(undefined, undefined, undefined, parts);
+    return app.inject('/api/push');
+  };
+  expect((await answersWith({})).statusCode).toBe(404);
+  const read = await answersWith({ pushDevices });
+  expect(read.statusCode).toBe(200);
+  expect(read.headers['cache-control']).toBe('no-store');
+  expect(read.json()).toEqual({ publicKey, hideWords: false, devicesOn: 0 });
 });
 
 const wakes: [string, boolean, () => void][] = [

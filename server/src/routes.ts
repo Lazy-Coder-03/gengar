@@ -23,6 +23,8 @@ import type { MemoryExport } from './memory-export.ts';
 import type { OwnerChanges } from './memory-owner.ts';
 import type { MemoryReads } from './memory-reads.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
+import type { PushDevices } from './push-devices.ts';
+import { addPushRoutes } from './push-routes.ts';
 import { addReminderRoutes } from './reminder-routes.ts';
 import type { Reminders } from './reminders.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
@@ -262,6 +264,7 @@ export function addChatRoutes(
     meetingLists,
     meetingSaving,
     reminders,
+    pushDevices,
     isDevelopmentMode,
     wakeMeaningModel,
     lastBackupPath,
@@ -309,6 +312,8 @@ export function addChatRoutes(
     meetingSaving?: MeetingSaving;
     /** Without it the routes of the reminders do not exist. */
     reminders?: Reminders;
+    /** Without it the routes of the devices that get notifications do not exist. */
+    pushDevices?: PushDevices;
     /** The first meeting then never opens by itself. */
     isDevelopmentMode?: boolean;
     /** Called when the page is looked at, because the model takes seconds to start. */
@@ -426,6 +431,7 @@ export function addChatRoutes(
       });
     }
     if (reminders) addReminderRoutes(routes, reminders);
+    if (pushDevices) addPushRoutes(routes, pushDevices);
 
     routes.post<WithId>(
       '/api/chats/:id/archive',

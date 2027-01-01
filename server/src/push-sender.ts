@@ -3,10 +3,21 @@ import type { PushKey } from './push-key.ts';
 import { createPushTokens, type DeviceKeys, sealedMessage } from './push-message.ts';
 import { errorKind } from './replies.ts';
 
-const ANSWER_WAIT_MILLISECONDS = 10_000;
+// Longer than the 10 s that `fetch` gives a connection, so that one that never stood ends with a
+// code of its own.
+const SEND_LIMIT_MILLISECONDS = 15_000;
 
-// With each of these there was no connection, so the push service cannot have the message.
-const NO_CONNECTION_CODES = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED'];
+// With each of these there was no connection, so the push service cannot have the message. The
+// system ends a connection that stood with `ETIMEDOUT` too, but only long after the limit above.
+const NO_CONNECTION_CODES = [
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+];
 
 export type PushDevice = DeviceKeys & { endpoint: string };
 
@@ -68,7 +79,7 @@ async function post(request: {
   const answered = new AbortController();
   const signal = AbortSignal.any([
     request.signal,
-    AbortSignal.timeout(ANSWER_WAIT_MILLISECONDS),
+    AbortSignal.timeout(SEND_LIMIT_MILLISECONDS),
     answered.signal,
   ]);
   try {
