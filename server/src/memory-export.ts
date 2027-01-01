@@ -155,7 +155,7 @@ async function withWhatStandsBeside(
   });
 }
 
-/** Of each of these memories that has any, its chats, each once and the newest first. */
+/** Of each of these memories that has any, its chats but the runs of loops, each once, newest first. */
 async function readSources(
   read: Read,
   ids: string[],
@@ -164,7 +164,7 @@ async function readSources(
   const rows = await read<{ memoryId: string; chatId: string; title: string | null }>(
     `select memory_id as "memoryId", chat_id as "chatId", title
      from memory_sources join chats on chats.id = chat_id
-     where memory_id = any($1::bigint[])
+     where memory_id = any($1::bigint[]) and loop_id is null
      group by memory_id, chat_id, title
      order by max(added_at) desc, chat_id desc`,
     [ids],

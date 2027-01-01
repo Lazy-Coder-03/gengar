@@ -5,8 +5,11 @@ import { Client, type Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildApp } from './app.ts';
 import { type Credit, createCredit } from './credit.ts';
+import { inTransaction } from './database.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
+import { createLoopMoney, lockMoney } from './loop-money.ts';
+import { createLoopRuns } from './loop-runs.ts';
 import { createMeetingLists, type MeetingLists } from './meeting-lists.ts';
 import { createMeetingSaving, type MeetingSaving } from './meeting-saving.ts';
 import { createMeetings, type Meetings } from './meetings.ts';
@@ -3238,4 +3241,122 @@ databaseTest('the save of a meeting is there when the routes have the saving', a
   const noRoute = await post(without, path(chatId), { kept: [] });
   expect(noRoute.statusCode).toBe(404);
   expect(noRoute.json()).toMatchObject({ error: 'Not Found' });
+});
+
+const RUN_REFUSED = {
+  error: 'This chat is a run of a loop. It takes no message and cannot be changed',
+};
+
+/** A loop with a run that has ended, whose one reply cost this much. */
+async function addRunChat(costUsd = 0.5) {
+  const now = new Date();
+  const { rows } = await pool.query(
+    `insert into loops (name, task, when_kind, last_day, next_run_at, made_at)
+     values ('Free disk space', 'Look at each disk', 'self', '2099-01-31', $1, $1) returning id`,
+    [now],
+  );
+  const loopId: string = rows[0].id;
+  const chatId = await store.createChat();
+  await pool.query('update chats set loop_id = $2 where id = $1', [chatId, loopId]);
+  await pool.query(
+    `insert into loop_runs (loop_id, chat_id, started_at, ended_at, state, result, words)
+     values ($1, $2, $3, $3, 'ended', 'said', 'Disk C is nearly full')`,
+    [loopId, chatId, now],
+  );
+  const replyId = await startReplyIn(chatId);
+  const totals = { ...SCRIPTED_USAGE, costUsd };
+  await store.finishReply({ replyId, status: 'done', session: { sessionId: 'run-1', totals } });
+  await pool.query('update messages set finished_at = $1 where id = $2', [now, replyId]);
+  return { loopId, chatId, now };
+}
+
+async function startReplyIn(chatId: string): Promise<string> {
+  const message = { chatId, text: 'Look at each disk', sendId: randomUUID() };
+  return (await store.startReply({ ...message, model: 'haiku', effort: 'medium' })).replyId;
+}
+
+async function readRunTables() {
+  const tables = ['chats', 'messages', 'loop_runs', 'side_calls'];
+  const reads = tables.map((table) => pool.query(`select * from ${table} order by id`));
+  return (await Promise.all(reads)).map(({ rows }) => rows);
+}
+
+databaseTest.each<['POST' | 'DELETE', string, object?]>([
+  ['POST', '/messages', { text: 'Hello', sendId: 'send-1' }],
+  ['POST', '/compact'],
+  ['POST', '/clear'],
+  ['POST', '/archive'],
+  ['POST', '/unarchive'],
+  ['DELETE', ''],
+])('a run takes no message: %s %s', async (method, path, payload) => {
+  const { app } = open();
+  const { chatId } = await addRunChat();
+  if (path === '/unarchive') await store.archiveChat(chatId, new Date());
+  const before = await readRunTables();
+  const url = `/api/chats/${chatId}${path}`;
+  const refused = await app.inject({ method, url, headers: { origin }, payload });
+  expect(refused.statusCode).toBe(409);
+  expect(refused.json()).toEqual(RUN_REFUSED);
+  expect(await readRunTables()).toEqual(before);
+});
+
+databaseTest('a refused delete of a run does not stop its reply', async () => {
+  const { app, replies } = open(endlessModel());
+  const { chatId } = await addRunChat();
+  const replyId = await replies.start({ chatId, text: 'Look again', sendId: 'send-1' });
+  const url = `/api/chats/${chatId}`;
+  const refused = await app.inject({ method: 'DELETE', url, headers: { origin } });
+  expect(refused.statusCode).toBe(409);
+  expect(refused.json()).toEqual(RUN_REFUSED);
+  expect((await store.readReply(replyId))?.status).toBe('running');
+});
+
+databaseTest('a run is not in the list of chats, and can be read', async () => {
+  const { app } = open();
+  const { chatId } = await addRunChat();
+  const ownersChatId = await createChat(app);
+  const { chats } = (await app.inject('/api/chats')).json();
+  expect(chats.map(({ id }: { id: string }) => id)).toEqual([ownersChatId]);
+  const read = await app.inject(`/api/chats/${chatId}`);
+  expect(read.json().messages).toMatchObject([{ role: 'user' }, { role: 'assistant' }]);
+});
+
+const LOOP_CREDIT = { sizeUsd: 200, cycleDay: 1 };
+
+databaseTest('no budget from a deleted run chat', async () => {
+  const { app } = open();
+  const { loopId, chatId, now } = await addRunChat(5);
+  const money = createLoopMoney({ pool, credit: LOOP_CREDIT, now: () => now });
+  const reserve = () =>
+    inTransaction(pool, async (client) => {
+      await lockMoney(client);
+      return money.reserveFor(client, loopId);
+    });
+  expect(await reserve()).toMatchObject({ stoppedBy: 'own' });
+  const url = `/api/chats/${chatId}`;
+  const refused = await app.inject({ method: 'DELETE', url, headers: { origin } });
+  expect(refused.statusCode).toBe(409);
+  expect(await money.monthOf(loopId)).toBe(5);
+  expect(await reserve()).toMatchObject({ stoppedBy: 'own' });
+});
+
+databaseTest('a run chat that read code cannot be cleared', async () => {
+  const { app } = open();
+  const { loopId, chatId, now } = await addRunChat();
+  await pool.query('update chats set has_read_code = true where id = $1', [chatId]);
+  expect((await post(app, `/api/chats/${chatId}/clear`)).statusCode).toBe(409);
+  expect(await store.hasReadCode(chatId)).toBe(true);
+
+  const loopRuns = createLoopRuns({
+    pool,
+    money: createLoopMoney({ pool, credit: LOOP_CREDIT, now: () => now }),
+    store,
+    credit: LOOP_CREDIT,
+    stopReply: async () => false,
+    now: () => now,
+  });
+  await loopRuns.start(loopId, (message) => startReplyIn(message.chatId));
+  const { rows } = await pool.query('select chat_id from loop_runs order by id desc limit 1');
+  const next = await loopRuns.ofChat(rows[0].chat_id);
+  expect(next?.runBefore).toEqual({ at: now, result: 'said' });
 });

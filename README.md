@@ -344,8 +344,11 @@ The server serves the built page from `web/dist` on its own address, behind the 
 | `/memories/<id>` | the memory with that id, 1 to 18 digits |
 | `/reminders` | all reminders |
 | `/reminders/<id>` | all reminders, with the one of that id open, 1 to 18 digits |
+| `/loops` | all loops |
+| `/loops/<id>` | the loop with that id, 1 to 18 digits |
+| `/loops/<id>/<run id>` | that run of the loop, each id 1 to 18 digits |
 
-The server does not check that the chat, the memory or the reminder exists: the page opens, and `GET /api/chats/:id` or `GET /api/memories/:id` answers 404. The page looks a reminder up in its list.
+The server does not check that the chat, the memory, the reminder, the loop or the run exists: the page opens, and `GET /api/chats/:id` or `GET /api/memories/:id` answers 404. The page looks a reminder up in its list.
 
 Each answers with the page document, which a browser checks for a new version each time (`Cache-Control: no-cache`). The other files of the page keep the paths they have in `web/dist`. The server lists them when it starts, so it is started again after a build.
 
@@ -363,7 +366,7 @@ Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export]
 |---|---|
 | `POST /api/chats` | 201 `{ id }` |
 | `GET /api/credit` | 200 `{ usedUsd, sizeUsd, cycleStart, cycleEnd }`, the [credit](#agent) used this cycle |
-| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, title, firstWords, beganWithFilesAlone, hasRunningReply, createdAt, archivedAt }`. `archivedAt` is null unless the chat is [archived](#archiving). `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message. `beganWithFilesAlone` is true when the first message has at least one file and no text but blanks; `firstWords` is then empty or holds only blanks. `hasRunningReply` is true while a reply of the chat runs |
+| `GET /api/chats` | 200 `{ chats }`, newest first and without the [runs of loops](#the-chat-of-a-run), each `{ id, title, firstWords, beganWithFilesAlone, hasRunningReply, createdAt, archivedAt }`. `archivedAt` is null unless the chat is [archived](#archiving). `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message. `beganWithFilesAlone` is true when the first message has at least one file and no text but blanks; `firstWords` is then empty or holds only blanks. `hasRunningReply` is true while a reply of the chat runs |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
 | `GET /api/chats/:id/memories` | 200 `{ deleted, staying, olderVersionsNote }`, the memories that a [delete](#the-memories-of-a-deleted-chat) of the chat would take and those that would stay |
 | `GET /api/chats/:id/memory-saves` | 200 `{ memorySaves }`, the [saves of memories](#the-saves-of-a-chat) that the chat made, oldest first, as they stand now |
@@ -505,6 +508,18 @@ A page sends the id of the last message it shows with each request to clear or t
 ### Archiving
 
 An archived chat keeps everything and can be opened, read and written in. `archivedAt` only tells a page to leave it out of the main list. Every new reply in it, also one started by allowing a [command](#commands) or by [compacting](#compacting), takes it out of the archive.
+
+### The chat of a run
+
+Each run of a loop is a chat of its own. `GET /api/chats` and the source chats in an [export](#exporting-the-memories) leave it out. It is read like any other, with its events, [steps](#steps) and explanations.
+
+It takes no message. Sending, [compacting](#compacting), [clearing](#clearing), [archiving](#archiving), taking out of the archive and [deleting](#deleting) are refused with 409 and change nothing; a reply that runs there runs on:
+
+```
+{ "error": "This chat is a run of a loop. It takes no message and cannot be changed" }
+```
+
+So what a run cost stays in the month of its loop, and a run that read code stays marked as one. The store itself refuses the clear, and the delete until 7 days after its loop was deleted.
 
 ### Deleting
 
@@ -1159,6 +1174,7 @@ An entry of `commands` is one [command of the agent](#running-commands) that wai
   "isAlwaysAllowed": false,
   "explanation": null,
   "usedByToolCallId": null,
+  "loopClosed": null,
   "createdAt": "2026-01-05T09:30:00.000Z",
   "decidedAt": null
 }
@@ -1181,6 +1197,7 @@ An entry of `commands` is one [command of the agent](#running-commands) that wai
 | `isAlwaysAllowed` | true when `canAlwaysAllow` is true and exactly this text is [always allowed](#always-allow) at the moment of the read, whatever the `status`; a removal makes it false again, and so does code that the chat reads |
 | `explanation` | what the command does, in plain words, or null until it was [asked for](#explaining) |
 | `usedByToolCallId` | the `id` of the [step](#steps) that used the command, or null when it is not used or that step was not saved |
+| `loopClosed` | why a `waiting` command in the [run of a loop](#the-chat-of-a-run) can no longer be allowed: `deleted` when its loop was deleted, `ended` when its loop has ended, `run_ended` when only the run has ended, as after its loop was set again. Null for every other command |
 | `createdAt` | when the command was saved |
 | `decidedAt` | when the user allowed or denied it, or null |
 
@@ -1356,7 +1373,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories), [reminder](#reminders), save to undo or list of a [meeting](#first-meeting) does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due, or turning on a [device](#devices-that-get-notifications) that was turned off from another one, or an eleventh |
+| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending to the [chat of a run](#the-chat-of-a-run) or compacting, clearing, archiving, taking out of the archive or deleting it, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due, or turning on a [device](#devices-that-get-notifications) that was turned off from another one, or an eleventh |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, files that are too large [together](#sending), or memories that do not fit into one [export](#exporting-the-memories) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 422 | saving a list of a [meeting](#saving-what-a-meeting-understood) with a point that cannot be a memory |
