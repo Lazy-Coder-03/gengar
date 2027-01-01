@@ -759,3 +759,312 @@ test('a login that ended between a run and its reply is asked for again only at 
   await wait(3_100);
   expect(document.querySelector('.run-page-status')?.textContent).toBe('Nothing to say. $0.01');
 });
+
+const waitingRun = run({ state: 'waiting', result: null, statusLine: null, costLine: null });
+
+function askedReply(changes: Partial<Command> = {}) {
+  const commands = [{ ...waitingCommand(), ...changes }];
+  return reply('I would remove one file.', 'done', { commands });
+}
+
+function stopButton() {
+  return screen.queryByRole('button', { name: 'Stop, Free disk space 3' });
+}
+
+test('Stop stands under a run that goes on, and under no other', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(running));
+  readChat.mockResolvedValue(ok([]));
+  await openPage();
+  // Also before its reply has begun.
+  expect(stopButton()).not.toBeNull();
+  expect(list().contains(stopButton())).toBe(false);
+  readChat.mockResolvedValue(ok([task(), reply('', 'running')]));
+  await wait(3_000);
+  expect(stopButton()).not.toBeNull();
+
+  // Its reply has ended and its command waits, which the run is not known to do yet.
+  readChat.mockResolvedValue(ok([task(), askedReply()]));
+  act(() => streams['2']?.onFinished({ status: 'done', saved: true }));
+  await settle();
+  expect(screen.getByRole('button', { name: 'Show waiting command' })).toBeTruthy();
+  expect(stopButton()).toBeNull();
+
+  loopsApi.readRun.mockResolvedValue(ok(run()));
+  await wait(3_000);
+  expect(stopButton()).toBeNull();
+});
+
+test('Stop asks for the run of the page, and goes once the run is known as stopped', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(running));
+  readChat.mockResolvedValue(ok([task(), reply('The disk', 'running')]));
+  await openPage();
+  await wait(400);
+  const stop = stopButton();
+  stop?.focus();
+  loopsApi.stopRun.mockImplementation(async () => {
+    loopsApi.readRun.mockResolvedValue(
+      ok(run({ result: 'stopped', statusLine: 'Stopped by you.', costLine: 'About $0.03' })),
+    );
+    readChat.mockResolvedValue(ok([task(), reply('The disk', 'stopped')]));
+    return ok(undefined);
+  });
+  await press('Stop, Free disk space 3');
+  // The stream of the reply tells nothing here.
+  await settle();
+  expect(loopsApi.stopRun.mock.calls).toEqual([['3', '9']]);
+  expect(stopButton()).toBeNull();
+  expect(document.activeElement).toBe(list());
+  expect(document.querySelector('.run-page-status')?.textContent).toBe(
+    'Stopped by you. About $0.03',
+  );
+});
+
+test('a Stop that came too late says nothing, and the run is shown as it ended', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(running));
+  readChat.mockResolvedValue(ok([task(), reply('The disk', 'running')]));
+  await openPage();
+  await wait(400);
+  const over = { kind: 'refused', status: 409, sentence: 'This run has ended' } as const;
+  loopsApi.stopRun.mockResolvedValue({ ok: false, failure: over });
+  let answerRun = (_: Answer<Run>) => {};
+  loopsApi.readRun.mockImplementation(() => new Promise((resolve) => (answerRun = resolve)));
+  readChat.mockResolvedValue(ok([task(), reply('The disk is full.')]));
+  await press('Stop, Free disk space 3');
+  expect(screen.queryByText(/Not stopped/)).toBeNull();
+  answerRun(ok(said));
+  await settle();
+  expect(screen.queryByText(/Not stopped/)).toBeNull();
+  expect(stopButton()).toBeNull();
+});
+
+test('a Stop that comes as the command begins to wait says nothing until its card shows', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(running));
+  readChat.mockResolvedValue(ok([task(), reply('', 'running')]));
+  await openPage();
+  await wait(400);
+  const waits = { kind: 'refused', status: 409, sentence: 'This run waits' } as const;
+  loopsApi.stopRun.mockResolvedValue({ ok: false, failure: waits });
+  loopsApi.readRun.mockResolvedValue(ok(waitingRun));
+  const answers: ((answer: Answer<ChatMessage[]>) => void)[] = [];
+  readChat.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+  await press('Stop, Free disk space 3');
+  // More than one read can be on its way, and the first answers count for nothing.
+  for (let at = 0; at < answers.length; at += 1) {
+    expect(screen.queryByText(/Not stopped/)).toBeNull();
+    answers[at]?.(ok([task(), askedReply()]));
+    await settle();
+  }
+  expect(screen.queryByText(/Not stopped/)).toBeNull();
+  expect(stopButton()).toBeNull();
+  expect(screen.getByRole('button', { name: 'Show waiting command' })).toBeTruthy();
+});
+
+/** Opens a run under way and presses Stop, which the server refuses, and the read after that is lost. */
+async function pressLateStop() {
+  loopsApi.readRun.mockResolvedValue(ok(running));
+  readChat.mockResolvedValue(ok([task(), reply('The disk', 'running')]));
+  await openPage();
+  await wait(400);
+  const over = { kind: 'refused', status: 409, sentence: 'This run waits' } as const;
+  loopsApi.stopRun.mockResolvedValue({ ok: false, failure: over });
+  loopsApi.readRun.mockResolvedValueOnce(noConnection);
+}
+
+test('a late Stop is over once the messages tell so, also when the read of the run is lost', async () => {
+  await pressLateStop();
+  loopsApi.readRun.mockResolvedValue(ok(waitingRun));
+  readChat.mockResolvedValueOnce(noConnection);
+  readChat.mockResolvedValue(ok([task(), askedReply()]));
+  // The stream of the reply tells nothing.
+  await press('Stop, Free disk space 3');
+  await wait(6_000);
+  expect(document.querySelector('.run-foot')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
+});
+
+test('a run that goes on with another reply after a late Stop can be stopped', async () => {
+  await pressLateStop();
+  readChat.mockResolvedValue(noConnection);
+  await press('Stop, Free disk space 3');
+  await wait(300);
+  expect(screen.getByRole('button', { name: 'Stopping, Free disk space 3' })).toBeTruthy();
+  // Allowed on another device.
+  const allowed = askedReply({ status: 'allowed', decidedAt: '2027-01-01T03:40:00.000Z' });
+  readChat.mockResolvedValue(ok([task(), allowed, message('5', { status: 'running' })]));
+  await look();
+  loopsApi.stopRun.mockResolvedValue(ok(undefined));
+  await press('Stop, Free disk space 3');
+  expect(loopsApi.stopRun).toHaveBeenCalledTimes(2);
+});
+
+test('the answer of a Stop leaves the read of another run alone that was opened meanwhile', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(running));
+  readChat.mockResolvedValue(ok([task(), reply('The disk', 'running')]));
+  const { show } = await openPage();
+  await wait(400);
+  let answerStop = (_: Answer<undefined>) => {};
+  loopsApi.stopRun.mockReturnValue(new Promise((resolve) => (answerStop = resolve)));
+  await press('Stop, Free disk space 3');
+  let answerRun = (_: Answer<Run>) => {};
+  loopsApi.readRun.mockImplementation(
+    (_, runId) =>
+      new Promise((resolve) => {
+        if (runId === '8') answerRun = resolve;
+      }),
+  );
+  readChat.mockResolvedValue(ok([task(), reply('The other disk is 12 % full.')]));
+  show({ place: { loopId: '3', runId: '8' } });
+  await settle();
+  answerStop(ok(undefined));
+  await settle();
+  answerRun(ok(run({ chatId: '41' })));
+  await settle();
+  expect(list().textContent).toContain('The other disk is 12 % full.');
+});
+
+test('a login that had ended at Stop is told to the page', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(running));
+  readChat.mockResolvedValue(ok([task(), reply('The disk', 'running')]));
+  await openPage();
+  await wait(400);
+  loopsApi.stopRun.mockResolvedValue(loginEnded);
+  await press('Stop, Free disk space 3');
+  expect(onLoginEnded).toHaveBeenCalledOnce();
+  expect(screen.queryByText(/Not stopped/)).toBeNull();
+});
+
+test('no Stop under a run that has ended while its reply still seems to run', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(said));
+  readChat.mockResolvedValue(ok([task(), reply('The disk', 'running')]));
+  await openPage();
+  expect(streams['2']).toBeDefined();
+  expect(stopButton()).toBeNull();
+});
+
+/** jsdom has no layout. Without a height a command counts as cut, and a list as too low for the strip. */
+function giveHeights() {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 358, 20),
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+}
+
+test('after Allow the run goes on with Stop under it', async () => {
+  giveHeights();
+  loopsApi.readRun.mockResolvedValue(ok(waitingRun));
+  readChat.mockResolvedValue(ok([task(), askedReply()]));
+  await openPage();
+  expect(screen.getByRole('group', { name: 'This loop wants to run a command' })).toBeTruthy();
+  expect(stopButton()).toBeNull();
+  await wait(1_000);
+
+  const allowed = askedReply({ status: 'allowed', decidedAt: '2027-01-01T03:40:00.000Z' });
+  const goesOn = (text: string, status: ReplyStatus) =>
+    ok([task(), allowed, message('5', { text, status })]);
+  let answerRun = (_: Answer<Run>) => {};
+  let answerChat = (_: Answer<ChatMessage[]>) => {};
+  api.decideCommand = async () => {
+    readChat.mockImplementation(() => new Promise((resolve) => (answerChat = resolve)));
+    loopsApi.readRun.mockImplementation(() => new Promise((resolve) => (answerRun = resolve)));
+    return ok('5');
+  };
+  await press('Allow');
+  // Before the run is known to go on, and in exchange for the strip, whose card is still there.
+  expect(screen.getByRole('button', { name: 'Allowing' })).toBeTruthy();
+  expect(stopButton()).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Show waiting command' })).toBeNull();
+  answerChat(goesOn('', 'running'));
+  answerRun(ok(running));
+  await settle();
+
+  // Stop does not go and come again between the end of the reply and that of the run.
+  readChat.mockResolvedValue(goesOn('Done.', 'done'));
+  act(() => streams['5']?.onFinished({ status: 'done', saved: true }));
+  await settle();
+  expect(stopButton()).not.toBeNull();
+  answerRun(ok(said));
+  await settle();
+  expect(stopButton()).toBeNull();
+});
+
+test('another command that waits keeps its strip while one is allowed', async () => {
+  giveHeights();
+  loopsApi.readRun.mockResolvedValue(ok(waitingRun));
+  const commands = [waitingCommand(), { ...waitingCommand(), id: '8', command: 'rm new.log' }];
+  readChat.mockResolvedValue(ok([task(), reply('', 'done', { commands })]));
+  await openPage();
+  await wait(1_000);
+  api.decideCommand = async () => {
+    readChat.mockReturnValue(new Promise(() => {}));
+    return ok('5');
+  };
+  const [allow] = screen.getAllByRole('button', { name: 'Allow' });
+  if (allow) fireEvent.click(allow);
+  await settle();
+  expect(stopButton()).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Show waiting command' })).toBeTruthy();
+});
+
+test('a run opens at the card of its command, which has the focus', async () => {
+  const scrolled: Element[] = [];
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolled.push(this);
+  };
+  loopsApi.readRun.mockResolvedValue(ok(waitingRun));
+  readChat.mockResolvedValue(ok([task(), askedReply()]));
+  await openPage();
+  await wait(100);
+  const card = screen.getByRole('group', { name: 'This loop wants to run a command' });
+  expect(document.activeElement).toBe(card);
+  expect(scrolled).toEqual([card.closest('.reply-card')]);
+  // Only on arrival: a later look leaves the owner where they read.
+  list().focus();
+  await look();
+  await wait(100);
+  expect(document.activeElement).toBe(list());
+});
+
+test('a run opened at its card leaves the focus that went elsewhere meanwhile', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(waitingRun));
+  let answer = (_: Answer<ChatMessage[]>) => {};
+  readChat.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+  await openPage();
+  const other = document.body.appendChild(document.createElement('button'));
+  other.focus();
+  answer(ok([task(), askedReply()]));
+  await settle();
+  await wait(100);
+  expect(document.activeElement).toBe(other);
+  other.remove();
+});
+
+test('a command that begins to wait in an open run takes no focus', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(running));
+  readChat.mockResolvedValue(ok([task(), reply('', 'running')]));
+  await openPage();
+  await wait(100);
+  loopsApi.readRun.mockResolvedValue(ok(waitingRun));
+  readChat.mockResolvedValue(ok([task(), askedReply()]));
+  act(() => streams['2']?.onFinished({ status: 'done', saved: true }));
+  await settle();
+  await wait(100);
+  expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
+  expect(document.activeElement).toBe(list());
+});
+
+test('buttons that go with the end of the loop leave the focus in the list', async () => {
+  loopsApi.readRun.mockResolvedValue(ok(waitingRun));
+  readChat.mockResolvedValue(ok([task(), askedReply()]));
+  await openPage();
+  await wait(100);
+  screen.getByRole('button', { name: 'Deny' }).focus();
+  loopsApi.readRun.mockResolvedValue(
+    ok(run({ result: 'closed', statusLine: 'Ended with the loop. Its command did not run.' })),
+  );
+  readChat.mockResolvedValue(ok([task(), askedReply({ loopClosed: 'deleted' })]));
+  await look();
+  expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+  expect(screen.getByRole('group', { name: 'This loop wanted to run a command' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Show waiting command' })).toBeNull();
+  expect(document.activeElement).toBe(list());
+});

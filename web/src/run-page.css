@@ -1,3 +1,21 @@
+/* The list, and under it the run foot while the run goes on. */
+.run-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Without a message box or a foot under it, the strip reaches down to the edge of a phone. */
+.run-page > .message-list-area:last-child > .waiting-strip[data-shown="true"] {
+  padding-bottom: calc(var(--space-8) + var(--safe-area-bottom, env(safe-area-inset-bottom)));
+}
+
+/* Where a run opens at a card, as far under the top as Show waiting command puts it. */
+.run-page .reply-card {
+  scroll-margin-top: var(--space-16);
+}
+
 /* The padding of the list is its room. */
 .message-list-contents > .marker:first-child {
   margin-top: 0;

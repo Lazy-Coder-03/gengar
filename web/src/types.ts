@@ -47,6 +47,8 @@ export type Command = {
   waitsBecause: string | null;
   warning: string | null;
   cannotRunMessage: string | null;
+  // Why a waiting command of a loop's run can no longer be allowed. Null for every other one.
+  loopClosed?: 'ended' | 'deleted' | 'run_ended' | null;
   canAlwaysAllow: boolean;
   isAlwaysAllowed: boolean; // its text runs without asking, at the moment of the read
   explanation: string | null;

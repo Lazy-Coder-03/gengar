@@ -1,0 +1,70 @@
+/* In the place of the message box while a run goes on, in the build of the waiting strip. */
+.run-foot {
+  flex: none;
+  padding: var(--space-8) 0
+    calc(var(--space-8) + var(--safe-area-bottom, env(safe-area-inset-bottom)));
+  background: var(--color-surface);
+}
+
+/* A failure comes beside Stop or over it, and Stop stays where it is. */
+.run-foot-column {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-8);
+  max-width: calc(600px + 2 * var(--space-16));
+  margin: 0 auto;
+  padding: 0 var(--space-16);
+}
+
+.run-foot-failure {
+  display: flex;
+  flex: 1 1 12rem;
+  gap: var(--space-8);
+  align-self: center;
+  min-width: 0;
+  margin: 0;
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}
+
+.run-foot-failure > svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.run-foot-stop {
+  /* Holds its hidden words. */
+  position: relative;
+  /* 104 by 48 at the default text size, and larger with the word in it. */
+  min-width: 6.5rem;
+  min-height: 3rem;
+  margin-left: auto;
+  /* So that Stopping makes it no wider, also in wide letters. */
+  padding: 0 var(--space-8);
+  /* Seen where the colours of the device leave no fill. */
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  background: var(--color-selected);
+  color: var(--color-text);
+  font: var(--font-body);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.run-foot-stop[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .run-foot-stop[aria-disabled="false"]:hover {
+    background: var(--color-line);
+  }
+}
+
+.run-foot-stop[aria-disabled="false"]:active {
+  background: var(--color-line);
+}

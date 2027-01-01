@@ -1,12 +1,29 @@
+import { createContext } from 'react';
 import { formattedDate } from './formatted-date.ts';
 import type { Command, ShownMessage, ToolCall } from './types.ts';
+
+/** Whether the cards stand in the run of a loop, and not in a chat of the owner. */
+export const InLoopRun = createContext(false);
 
 /** What stands in the reply for a command. Only one that is `waiting` may offer Allow and Deny. */
 export function cardKind(command: Command): 'waiting' | 'cannot-run' | 'decided' | 'none' {
   if (command.status === 'always_allowed') return 'none';
   // A status this page does not know may never offer Allow, so it counts as decided.
   if (command.status !== 'waiting') return 'decided';
-  return command.cannotRunMessage === null ? 'waiting' : 'cannot-run';
+  return command.cannotRunMessage === null && !command.loopClosed ? 'waiting' : 'cannot-run';
+}
+
+/** Why a command that waits can never be allowed. A command with sudo never could be. */
+export function whyItCannotRun({ cannotRunMessage, loopClosed }: Command): string {
+  if (cannotRunMessage !== null) return cannotRunMessage;
+  switch (loopClosed) {
+    case 'ended':
+      return 'The loop has ended';
+    case 'deleted':
+      return 'The loop was deleted';
+    default:
+      return 'This run has ended';
+  }
 }
 
 /** The commands a person can decide about, in the order of the chat. */
@@ -80,7 +97,11 @@ function whyNotOffered(waitsBecause: string | null): string {
 }
 
 /** Why a command waits. The warning of a protected service is on the card, unless it is missing. */
-export function whyItWaits(waitsBecause: string | null, hasWarning = true): string | undefined {
+export function whyItWaits(
+  waitsBecause: string | null,
+  hasWarning = true,
+  isInRun = false,
+): string | undefined {
   switch (waitsBecause) {
     case 'delete':
       return 'It waits because it may delete files or lose work. It may do more than that.';
@@ -89,6 +110,9 @@ export function whyItWaits(waitsBecause: string | null, hasWarning = true): stri
     case 'sudo':
       return 'It waits because it asks for administrator rights. It may do more than that.';
     case 'code_was_read':
+      if (isInRun) {
+        return 'It waits because this run has read code from a repository. Every command in it asks first.';
+      }
       return 'It waits because this chat has read code from a repository. Every command here asks first until the chat is cleared.';
     case 'asked_by_agent':
       return 'It waits because Gengar’s own check left the decision to you.';

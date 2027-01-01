@@ -30,3 +30,12 @@ test('Task and the line of a failed run stand apart from what is above them', ()
   expect(declared('.run-page-task')).toBe(' margin-top: var(--space-4); ');
   expect(declared('.run-page-status > p.messages-failure')).toBe(' margin-top: var(--space-12); ');
 });
+
+test('the waiting strip stands above the edge of a phone where nothing is under it', () => {
+  const strip = '.run-page > .message-list-area:last-child > .waiting-strip[data-shown="true"]';
+  expect(declared(strip)).toContain('var(--safe-area-bottom, env(safe-area-inset-bottom))');
+});
+
+test('a card that the run opens at stands as far under the top as after Show waiting command', () => {
+  expect(declared('.run-page .reply-card')).toBe(' scroll-margin-top: var(--space-16); ');
+});

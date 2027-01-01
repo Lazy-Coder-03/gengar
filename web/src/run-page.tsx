@@ -1,7 +1,7 @@
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { focusMessageList } from './archived-notice.ts';
 import type { ChatFigures } from './chat-figures.ts';
-import { waitingCommands } from './command-card-state.ts';
+import { InLoopRun, waitingCommands } from './command-card-state.ts';
 import { useDroppedFiles } from './dropped-files.ts';
 import { useReadAtEachLook } from './loaded-chats.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
@@ -10,10 +10,12 @@ import { Marker } from './marker.tsx';
 import { MessageList } from './message-list.tsx';
 import { ChatState, FailureLine, keepFocusInList, Message } from './messages.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
+import { RunFoot } from './run-foot.tsx';
 import type { useRun } from './run-page-read.ts';
 import { TextBlock } from './text-block.tsx';
-import type { Api, Drafts, OpenReplyStream, ShownMessage } from './types.ts';
+import type { Answer, Api, Drafts, OpenReplyStream, ShownMessage } from './types.ts';
 import { NOT_KNOWN_YET, STATES_OF_A_REPLY, useChat } from './use-chat.ts';
+import { BROUGHT_INTO_VIEW } from './use-counted-press.ts';
 import { WorkingLine } from './working-line.tsx';
 import './run-page.css';
 
@@ -56,17 +58,27 @@ export function RunPage(props: RunPageProps) {
     onAlwaysAllowed: props.onAlwaysAllowed,
   });
   const waitingCommandIds = waitingCommands(chat.messages).map(({ id }) => id);
-  useReadsBetweenRunAndReply(run, problem, chat, waitingCommandIds.join(), readAgain);
+  const waitingIds = waitingCommandIds.join();
+  useReadsBetweenRunAndReply(run, problem, chat, waitingIds, readAgain);
   const isReadSinceEnd = useIsReadSinceEnd(run, chat.figures);
   const hasWords = run?.result === 'said' || run?.result === 'no_result';
   useReadReport(props, hasWords && isReadSinceEnd && chat.phase === 'idle');
   // A state that changes by itself is not told.
   const isTold = !chat.isGone && !STATES_OF_A_REPLY.includes(chat.announcement);
   useStatusLineWords(isTold ? chat.announcement : '', props);
+  // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
 
   // What scrolls takes the focus on arrival, also from another run.
   useEffect(() => focusMessageList(false), []);
+  const isLoaded = run !== undefined && chat.state === 'loaded';
+  useOpenedAtCard(isLoaded, run?.state === 'waiting');
+
+  // The buttons of a card go when its loop or its run ends, and one of them can have the focus.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: looked at as what is shown changes
+  useEffect(() => {
+    if (document.activeElement === document.body) focusMessageList(false);
+  }, [run?.state, waitingIds]);
 
   function problemToShow() {
     if (chat.isGone) return 'gone';
@@ -80,26 +92,98 @@ export function RunPage(props: RunPageProps) {
     else chat.retryLoad();
   }
 
-  const isLoaded = run !== undefined && chat.state === 'loaded';
+  async function stopRun(): Promise<Answer<undefined>> {
+    props.onAsk();
+    const answer = await props.loopsApi.stopRun(props.loopId, props.runId);
+    if (!answer.ok && answer.failure.kind === 'login-ended') props.onLoginEnded();
+    else {
+      // It goes on after a failure, and ends the reply here also where its stream has died unnoticed.
+      void chat.readAgain();
+      // Before the foot tells of a refusal: what is read can take the foot away.
+      await readAgain();
+    }
+    // The run had ended or begun to wait, so nothing is left to stop. The foot goes once that is read.
+    if (!answer.ok && answer.failure.kind === 'refused' && answer.failure.status === 409) {
+      return { ok: true, value: undefined };
+    }
+    return answer;
+  }
+
+  // The foot comes in exchange for the strip, before a read shows the command as allowed.
+  const idsForStrip = waitingCommandIds.filter((id) => {
+    const decision = chat.decisions[id];
+    return chat.phase === 'idle' || decision === undefined || decision === 'deny';
+  });
+
   return (
-    <MessageList
-      chatKey={props.runId}
-      sentCount={chat.sentCount}
-      waitingCommandIds={waitingCommandIds}
-      opensAtStart={isLoaded}
-    >
-      {isLoaded ? (
-        <LoadedRun run={run} chat={chat} onAsk={props.onAsk} hasLoginEnded={props.hasLoginEnded} />
-      ) : (
-        <WithoutRun
-          problem={problemToShow()}
-          isReloading={props.isReloading}
-          hasLoginEnded={props.hasLoginEnded}
-          onRetry={tryAgain}
+    <div className="run-page">
+      <MessageList
+        chatKey={props.runId}
+        sentCount={chat.sentCount}
+        waitingCommandIds={idsForStrip}
+        opensAtStart={isLoaded}
+      >
+        {isLoaded ? (
+          <InLoopRun value={true}>
+            <LoadedRun
+              run={run}
+              chat={chat}
+              onAsk={props.onAsk}
+              hasLoginEnded={props.hasLoginEnded}
+            />
+          </InLoopRun>
+        ) : (
+          <WithoutRun
+            problem={problemToShow()}
+            isReloading={props.isReloading}
+            hasLoginEnded={props.hasLoginEnded}
+            onRetry={tryAgain}
+          />
+        )}
+      </MessageList>
+      {isLoaded && goesOn(run, chat.phase, waitingCommandIds.length > 0) && (
+        <RunFoot
+          loopName={props.read.loopName}
+          replyId={chat.messages.findLast(({ role }) => role === 'assistant')?.id}
+          onStop={stopRun}
         />
       )}
-    </MessageList>
+    </div>
   );
+}
+
+/** The page can know of a reply that runs or has ended before it knows so of the run. */
+function goesOn(run: Run, phase: ReturnType<typeof useChat>['phase'], hasWaiting: boolean) {
+  if (run.state === 'ended') return false;
+  if (phase !== 'idle') return true;
+  return run.state === 'running' && !hasWaiting;
+}
+
+/** On arrival alone, as later the owner may read elsewhere. */
+function useOpenedAtCard(isLoaded: boolean, isWaiting: boolean) {
+  const isOpened = useRef(false);
+  useLayoutEffect(() => {
+    if (!isLoaded || isOpened.current) return;
+    // Once the list has opened at its start, which in a low view takes it another draw.
+    const frame = requestAnimationFrame(() => {
+      isOpened.current = true;
+      if (isWaiting) showWaitingCard();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isLoaded, isWaiting]);
+}
+
+/** As Show waiting command does it. */
+function showWaitingCard() {
+  const list = document.querySelector('.message-list');
+  const card = list?.querySelector<HTMLElement>('[data-command-id]');
+  if (!card) return;
+  card.closest('.reply-card')?.scrollIntoView({ block: 'start' });
+  document.dispatchEvent(new Event(BROUGHT_INTO_VIEW));
+  const focused = document.activeElement;
+  // Whoever went on to another part while the run loaded keeps the focus there.
+  if (focused !== list && focused !== document.body) return;
+  card.focus({ preventScroll: true, focusVisible: true });
 }
 
 type WithoutRunProps = {
@@ -270,8 +354,10 @@ function useReadsBetweenRunAndReply(
   useEffect(() => {
     const before = seen.current;
     seen.current = shown;
-    if (before !== undefined && before !== shown && isIdle) void readRunAgain();
-  }, [shown, isIdle, readRunAgain]);
+    // After Allow the run goes on, though its reply runs already.
+    const canHaveChanged = isIdle || runState === 'waiting';
+    if (before !== undefined && before !== shown && canHaveChanged) void readRunAgain();
+  }, [shown, isIdle, runState, readRunAgain]);
 
   // The messages can be from before what the run has come to. Those of its first read are not.
   const seenState = useRef(runState);
