@@ -131,6 +131,14 @@ function part(page: Page) {
   return region(page).locator('.reminder-notifications');
 }
 
+function shownBy(page: Page) {
+  return page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const all = await registration.getNotifications();
+    return all.map(({ title, body }) => `${title}: ${body}`);
+  });
+}
+
 function heightOf(control: Locator) {
   return control.evaluate((element) => element.getBoundingClientRect().height);
 }
@@ -345,7 +353,7 @@ test('the sentence keeps the focus when notifications are allowed again', async 
   await expect(part(page).getByRole('button', { name: 'Turn on notifications' })).toBeFocused();
 });
 
-test('a device that was turned on shows one notification as an example', async ({
+test('a device that is on shows one notification as an example, until it is off', async ({
   page,
   context,
 }) => {
@@ -357,12 +365,11 @@ test('a device that was turned on shows one notification as an example', async (
   await expect(part(page).getByText(ON)).toBeVisible();
   // Asked for the list while it still shows a new one, Chrome can lose that one.
   await page.waitForTimeout(300);
-  const shown = await page.evaluate(async () => {
-    const registration = await navigator.serviceWorker.ready;
-    const all = await registration.getNotifications();
-    return all.map(({ title, body }) => `${title}: ${body}`);
-  });
-  expect(shown).toEqual(['Notifications are on: Reminders come like this.']);
+  expect(await shownBy(page)).toEqual(['Notifications are on: Reminders come like this.']);
+  await waitForPause(page);
+  await part(page).getByRole('button', { name: 'Turn off', exact: true }).click();
+  await expect(part(page).getByText(OFF)).toBeVisible();
+  await expect.poll(() => shownBy(page)).toEqual([]);
 });
 
 test('the others go off, and the button that is left has the focus', async ({ page }) => {

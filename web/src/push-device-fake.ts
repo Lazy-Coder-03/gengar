@@ -48,8 +48,22 @@ export function installPushBrowser({
       },
     ),
   };
-  const showNotification = vi.fn(async (_title: string, _options: object) => {});
-  const registration = { pushManager, showNotification };
+  let shown: { title: string; tag?: string; close: () => void }[] = [];
+  const showNotification = vi.fn(async (title: string, options: { tag?: string }) => {
+    const { tag } = options;
+    const one = {
+      title,
+      tag,
+      close: () => {
+        shown = shown.filter((other) => other !== one);
+      },
+    };
+    shown.push(one);
+  });
+  const getNotifications = vi.fn(async ({ tag }: { tag: string }) =>
+    shown.filter((one) => one.tag === tag),
+  );
+  const registration = { pushManager, showNotification, getNotifications };
   const serviceWorker = Object.assign(new EventTarget(), {
     register: vi.fn(async () => registration),
     getRegistration: vi.fn(async () => registration),
@@ -79,6 +93,8 @@ export function installPushBrowser({
     Notification,
     pushManager,
     showNotification,
+    getNotifications,
+    titlesShown: () => shown.map((one) => one.title),
     serviceWorker,
     /** As a visit before has left it. */
     subscribe,
