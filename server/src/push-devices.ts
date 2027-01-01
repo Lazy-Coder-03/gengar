@@ -23,6 +23,9 @@ export type PushDevices = {
   /** The others stay off until each is turned on again as a new device. */
   turnOffOthers(endpoint: string): Promise<void>;
   setHideWords(hideWords: boolean): Promise<void>;
+  listOn(): Promise<PushDevice[]>;
+  /** For one that takes no more messages at this address. */
+  stop(endpoint: string): Promise<void>;
 };
 
 /** The one row of the settings must be there, which `createPushKey` makes. */
@@ -106,6 +109,20 @@ export function createPushDevices({
 
     async setHideWords(hideWords) {
       await pool.query('update push_settings set hide_words = $1', [hideWords]);
+    },
+
+    async listOn() {
+      const { rows } = await pool.query<PushDevice>(
+        'select endpoint, p256dh, auth from push_devices where stopped_at is null order by id',
+      );
+      return rows;
+    },
+
+    async stop(endpoint) {
+      await pool.query(
+        'update push_devices set stopped_at = $2 where endpoint = $1 and stopped_at is null',
+        [endpoint, now()],
+      );
     },
   };
 }

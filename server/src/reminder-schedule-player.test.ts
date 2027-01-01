@@ -2,6 +2,10 @@ import { randomInt } from 'node:crypto';
 import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, type MockInstance, test, vi } from 'vitest';
 import { applyMigrations } from './migrate.ts';
+import { createPushDevices, type PushDevices } from './push-devices.ts';
+import type { PushMode } from './push-endpoint.ts';
+import { createPushKey } from './push-key.ts';
+import { createPushSender, type PushSender } from './push-sender.ts';
 import { createReminderSchedule } from './reminder-schedule.ts';
 import {
   createReminders,
@@ -10,6 +14,13 @@ import {
   type ReminderWish,
   type SnoozeLength,
 } from './reminders.ts';
+import {
+  createStandInDevice,
+  createStandInPushService,
+  type StandInDevice,
+  type StandInPushAnswer,
+  type StandInPushService,
+} from './stand-in-push-service.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
 
 const url = testDatabaseUrlFrom(process.env);
@@ -31,20 +42,49 @@ const REPEATS: ReminderWish['repeat'][] = ['none', 'day', 'month', 'year'];
 const TIMES = ['00:00', '09:00', '23:59'];
 const SNOOZE_LENGTHS: SnoozeLength[] = ['30-minutes', '2-hours', 'tomorrow-morning'];
 
+/** Often enough of each kind, and seldom enough that most rounds end with the first request. */
+const ANSWERS: StandInPushAnswer[] = [
+  ...Array.from({ length: 12 }, () => ({ status: 201 })),
+  { status: 503 },
+  { status: 503 },
+  { status: 503 },
+  { status: 429 },
+  { status: 500 },
+  { status: 410 },
+  'broken connection',
+];
+const DEVICES = 2;
+
 let pool: Pool;
 let dropSchema: () => Promise<void>;
 let logged: MockInstance<typeof console.error>;
+let service: StandInPushService;
+let sender: PushSender;
+let pushDevices: PushDevices;
+/** By the path of its address. */
+let devices: Map<string, StandInDevice>;
+/** What each request got, in the order of the requests. */
+let answers: StandInPushAnswer[];
 
 beforeEach(async () => {
   logged = vi.spyOn(console, 'error').mockImplementation(() => {});
   if (url === undefined) return;
   ({ pool, drop: dropSchema } = await createTestSchema(url));
   await applyMigrations(pool);
+  service = await createStandInPushService();
+  const mode: PushMode = { name: 'development', pushService: service.url };
+  const parts = { mode, now: () => new Date(START) };
+  const key = await createPushKey({ pool }).read();
+  sender = createPushSender({ key, publicAddress: 'https://gengar.example.com', ...parts });
+  pushDevices = createPushDevices({ pool, ...parts });
+  devices = new Map();
+  answers = [];
 });
 
 afterEach(async () => {
   vi.restoreAllMocks();
   if (url === undefined) return;
+  await service.close();
   await dropSchema();
 });
 
@@ -86,12 +126,68 @@ function timesAround({ day, timeOfDay, repeat }: Reminder, now: number) {
   return { last, next: null };
 }
 
+/** Lets no time pass between two tries. */
+function skipWaits() {
+  const setTimer = globalThis.setTimeout;
+  // `fetch` has timers of its own, whose act takes the values behind the wait.
+  const withoutWait = (act: () => void, wait?: number, ...values: []) =>
+    setTimer(act, wait === 5_000 || wait === 30_000 ? 0 : wait, ...values);
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(withoutWait as typeof setTimeout);
+}
+
+const isNotTaken = (answer: StandInPushAnswer | undefined) =>
+  typeof answer === 'object' && [429, 503].includes(answer.status);
+const isTaken = (answer: StandInPushAnswer) => typeof answer === 'object' && answer.status === 201;
+
+/** The answers to each request from this one on, for each reminder and each device. */
+function askedSince(first: number) {
+  const asked = new Map<string, { dueAt: string; tries: Map<string, StandInPushAnswer[]> }>();
+  for (const [index, { path, body }] of service.requests.entries()) {
+    const answer = answers[index];
+    if (index < first || answer === undefined) continue;
+    const { reminderId, dueAt } = JSON.parse(devices.get(path)?.open(body) ?? '').notification.data;
+    const ofReminder = asked.get(reminderId) ?? { dueAt, tries: new Map() };
+    expect(dueAt).toBe(ofReminder.dueAt);
+    ofReminder.tries.set(path, [...(ofReminder.tries.get(path) ?? []), answer]);
+    asked.set(reminderId, ofReminder);
+  }
+  return asked;
+}
+
+async function readPathsOn(): Promise<string[]> {
+  return (await pushDevices.listOn()).map(({ endpoint }) => new URL(endpoint).pathname);
+}
+
+async function turnOnMissingDevices(): Promise<string[]> {
+  const pathsOn = await readPathsOn();
+  while (pathsOn.length < DEVICES) {
+    const path = `/device-${devices.size}`;
+    const device = createStandInDevice();
+    const { p256dh, auth } = device;
+    const refusal = await pushDevices.turnOn({ endpoint: `${service.url}${path}`, p256dh, auth });
+    expect(refusal).toBeUndefined();
+    devices.set(path, device);
+    pathsOn.push(path);
+  }
+  return pathsOn;
+}
+
 async function playTwoYears(draw: () => number, counts: Map<string, number>): Promise<void> {
   let now = START;
   const clock = () => new Date(now);
   const reminders = createReminders({ pool, now: clock });
-  const schedule = createReminderSchedule({ pool, now: clock });
+  const openSchedule = () =>
+    createReminderSchedule({
+      pool,
+      now: clock,
+      devices: pushDevices,
+      sender,
+      publicAddress: 'https://gengar.example.com',
+    });
+  const schedule = openSchedule();
   const newestDueAt = new Map<string, number>();
+  /** The due time and the time to notify that each reminder was sent for last. */
+  const sentFor = new Map<string, string>();
 
   const oneOf = <Item>(items: Item[]): Item => items[Math.floor(draw() * items.length)] as Item;
   const count = (what: string) => counts.set(what, (counts.get(what) ?? 0) + 1);
@@ -141,11 +237,24 @@ async function playTwoYears(draw: () => number, counts: Map<string, number>): Pr
       'delete',
     ];
     const name = oneOf(drawn);
-    countOutcome(name, await acts[name]());
+    const outcome = await acts[name]();
+    countOutcome(name, outcome);
+    // A snooze asks for one notification more, also when it ends at the same time as the last.
+    if (name === 'snooze' && !('refused' in outcome)) sentFor.delete(id);
   }
 
-  function passTime() {
+  async function passTime() {
     const drawn = draw();
+    const lateness = draw() * 15_000;
+    if (drawn >= 0.45 && drawn < 0.6) {
+      // To the tick after the next time, as on a server that runs without a stop.
+      const times = (await listed()).flatMap(({ isDue, notifyAt, nextDueAt, pausedAt, endedAt }) =>
+        endedAt === null ? [isDue ? notifyAt : null, pausedAt === null ? nextDueAt : null] : [],
+      );
+      const ahead = times.map((time) => time?.getTime() ?? 0).filter((time) => time > now);
+      if (ahead.length > 0) now = Math.min(...ahead) + lateness;
+      return;
+    }
     if (drawn < 0.03) {
       count('clock set back');
       now -= draw() < 0.5 ? HOUR : DAY;
@@ -158,10 +267,27 @@ async function playTwoYears(draw: () => number, counts: Map<string, number>): Pr
     }
   }
 
-  async function tick() {
+  async function tick(draws: { isStopped: boolean; answerSeed: number }) {
+    const pathsOn = await turnOnMissingDevices();
+    const requestCount = service.requests.length;
+    // More than one tick can use. Drawn apart, since their number depends on which request is first.
+    const drawAnswer = drawsFrom(draws.answerSeed);
+    while (answers.length < requestCount + 100) {
+      const answer = ANSWERS[Math.floor(drawAnswer() * ANSWERS.length)] as StandInPushAnswer;
+      answers.push(answer);
+      service.answerNext(answer);
+    }
     const before = await listed();
-    await schedule.tick();
-    expect(logged).not.toHaveBeenCalled();
+    if (draws.isStopped) {
+      const stopped = openSchedule();
+      await stopped.stop();
+      await stopped.tick();
+    } else await schedule.tick();
+    for (const [line] of logged.mock.calls) expect(line).toMatch(/^A push service /);
+    logged.mockClear();
+
+    const asked = askedSince(requestCount);
+    const pathsStillOn = await readPathsOn();
     const after = new Map((await listed()).map((reminder) => [reminder.id, reminder]));
     for (const reminder of before) {
       const { id, nextDueAt, pausedAt, endedAt } = reminder;
@@ -173,17 +299,58 @@ async function playTwoYears(draw: () => number, counts: Map<string, number>): Pr
         continue;
       }
       const isComing = nextDueAt !== null && pausedAt === null && endedAt === null;
-      if (!isComing || nextDueAt.getTime() > now) {
-        expect(left).toEqual(reminder);
+      const isClaimed = isComing && nextDueAt.getTime() <= now;
+      const { isLate, sendResult } = isClaimed ? { isLate: false, sendResult: null } : reminder;
+      const isSent = expectSent(left, { isLate, pathsOn, tries: asked.get(id)?.tries });
+      if (!isSent) expect(left).toMatchObject({ isLate, sendResult });
+      if (!isClaimed) {
+        const { isLate, sendResult } = left;
+        expect(left).toEqual({ ...reminder, isLate, sendResult });
         continue;
       }
       count(`claimed ${reminder.repeat}`);
       const { last, next } = timesAround(reminder, now);
       if (last !== nextDueAt.getTime()) count('missed more than once');
-      expect(left).toMatchObject({ isDue: true, doneAt: null, sendResult: null });
+      expect(left).toMatchObject({ isDue: true, doneAt: null });
       expect(left.dueAt?.getTime()).toBe(last);
       expect(left.notifyAt).toEqual(left.dueAt);
       expect(left.nextDueAt?.getTime() ?? null).toBe(next);
+      if (isSent) expect(asked.get(id)?.dueAt).toBe(left.dueAt?.toISOString());
+    }
+
+    /** Whether this tick had to send it. Then it had one round, and no request without one. */
+    function expectSent(
+      { id, isDue, isLate, dueAt, notifyAt, sendResult }: Reminder,
+      seen: {
+        isLate: boolean;
+        pathsOn: string[];
+        tries: Map<string, StandInPushAnswer[]> | undefined;
+      },
+    ): boolean {
+      const times = `${dueAt?.getTime()} ${notifyAt?.getTime()}`;
+      const isToSend = isDue && notifyAt !== null && notifyAt.getTime() <= now;
+      if (draws.isStopped || !isToSend || sentFor.get(id) === times) {
+        expect(seen.tries).toBeUndefined();
+        if (isToSend && sentFor.get(id) !== times) count('left unsent by a stop');
+        return false;
+      }
+      sentFor.set(id, times);
+      expect([...(seen.tries?.keys() ?? [])].sort()).toEqual([...seen.pathsOn].sort());
+      const given = [...(seen.tries?.values() ?? [])];
+      for (const [path, tries] of seen.tries ?? []) {
+        const last = tries.at(-1);
+        expect(tries.slice(0, -1).every(isNotTaken)).toBe(true);
+        expect(tries.length).toBeLessThanOrEqual(3);
+        // Another reminder can have found the device gone during the wait.
+        if (isNotTaken(last) && pathsStillOn.includes(path)) expect(tries).toHaveLength(3);
+        if (tries.length > 1) count('tried again');
+      }
+      const result = given.flat().some(isTaken) ? 'sent' : 'not_delivered';
+      expect(sendResult).toBe(result);
+      expect(isLate).toBe(seen.isLate || notifyAt.getTime() < now - 5 * MINUTE);
+      count(result);
+      count(isLate ? 'late' : 'in time');
+      return true;
     }
   }
 
@@ -203,9 +370,9 @@ async function playTwoYears(draw: () => number, counts: Map<string, number>): Pr
 
   for (const repeat of REPEATS) await make(repeat);
   while (now < END) {
-    passTime();
+    await passTime();
     if (draw() < 0.8) {
-      await tick();
+      await tick({ isStopped: draw() < 0.1, answerSeed: Math.floor(draw() * 2 ** 31) });
       await expectRules(true);
     }
     const notEnded = (await listed()).filter(({ endedAt }) => endedAt === null);
@@ -215,17 +382,18 @@ async function playTwoYears(draw: () => number, counts: Map<string, number>): Pr
   }
 }
 
-databaseTest('two years of reminders in a drawn order', { timeout: 60_000 }, async () => {
+databaseTest('two years of reminders in a drawn order', { timeout: 120_000 }, async () => {
   const seed = Number(process.env.REMINDER_PLAYER_SEED ?? randomInt(2 ** 31));
   console.info(`The years are drawn from REMINDER_PLAYER_SEED=${seed}`);
   const draw = drawsFrom(seed);
   const counts = new Map<string, number>();
+  skipWaits();
   for (let life = 0; life < LIVES; life += 1) {
     await playTwoYears(draw, counts);
     await pool.query('truncate reminders');
   }
   // The rules mean little for a step that never came to pass.
   const wanted =
-    'make, claimed none, claimed day, claimed month, claimed year, missed more than once, removed, done, snooze, pause, resume, change, delete, clock set back, down for months';
+    'make, claimed none, claimed day, claimed month, claimed year, missed more than once, removed, done, snooze, pause, resume, change, delete, clock set back, down for months, sent, not_delivered, tried again, late, in time, left unsent by a stop';
   for (const what of wanted.split(', ')) expect(counts.get(what), what).toBeGreaterThan(10);
 });

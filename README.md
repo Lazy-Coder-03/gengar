@@ -38,7 +38,7 @@ node --input-type=module --eval "
   console.log((await createStandInPushService()).url);"
 ```
 
-`GENGAR_DEV_PUSH_SERVICE` gives that address to the server, such as `http://127.0.0.1:40123`. Then only a [device](#devices-that-get-notifications) with an address there can be turned on, and without the setting none can. The server does not start with any other form of address, nor with the setting outside development mode.
+`GENGAR_DEV_PUSH_SERVICE` gives that address to the server, such as `http://127.0.0.1:40123`. Then only a [device](#devices-that-get-notifications) with an address there can be turned on, and [the schedule](#the-schedule) sends its notifications there. Without the setting no device can be turned on, so nothing is sent. The server does not start with any other form of address, nor with the setting outside development mode.
 
 `npm start` stops with an error when `GENGAR_DATABASE_URL` is missing, or when the page has not been built. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
 
@@ -939,7 +939,7 @@ A reminder holds up to 200 characters of words, a day from which it counts, a ti
 
 A reminder that was deleted has ended, and so has one without a repeat that is done. An ended one stays in the list for 7 days, and a [change](#setting-and-changing-a-reminder) brings it back. 7 days after its end it is removed together with its words.
 
-The server looks for reminders whose time has come when it starts and every 15 seconds, also in development mode. Each time becomes due once. When several times of a repeating reminder passed while the server was off, only the last of them becomes due. It stays due until it is done, is deleted or gets another time, or until the reminder comes again. A snooze only puts it off.
+When its time has come, a reminder is due until it is done, is deleted or gets another time, or until it comes again. A snooze only puts it off. [The schedule](#the-schedule) says when it is looked at and how its notification is sent.
 
 `GET /api/reminders` lists the due ones first, then those that are coming, the paused ones and the ended ones. `nowWords` is the time now, such as `Thu 31 Dec 2026, 18:04`. Every field whose name ends in `Words` is a text to show as it is, and its times are Kolkata time. Each reminder has:
 
@@ -954,8 +954,8 @@ The server looks for reminders whose time has come when it starts and every 15 s
 | `nextWords` | the next time it comes, or null when it is paused, has ended or comes no more |
 | `state` | `due`; `snoozed`, which is due with a snooze that still runs; `coming`; `paused`; `done`, for one without a repeat; or `deleted` |
 | `dueAt`, `dueWords` | the newest time that came due, such as `2027-01-04T03:30:00.000Z` and `Mon 4 Jan 2027, 09:00`. They stay when that time is no longer due, and are null when none came yet |
-| `isLate` | true when the notification for that time was sent late |
-| `sendResult` | `sent`, `no_device` or `not_delivered` for that notification, or null |
+| `isLate` | true when the notification for that time was sent [late](#the-schedule) |
+| `sendResult` | what [became](#the-schedule) of that notification: `sent`, `no_device` or `not_delivered`. Null while it is not known |
 | `snoozedUntilWords` | the end of the snooze for `snoozed`, else null |
 | `snoozeLengths` | the lengths a due one can be snoozed for: those of `30-minutes`, `2-hours` and `tomorrow-morning` that end before it comes again. Empty when it is not due |
 | `goneOnWords` | for an ended one the time 7 days after its end, else null |
@@ -1009,13 +1009,25 @@ Done ends a reminder without a repeat, and a repeating one comes again at its ne
 | 409 | `Not paused: only a reminder that repeats and has not ended can be paused.` |
 | 409 | `Not resumed: this reminder is done or deleted.` |
 
+#### The schedule
+
+The server looks for reminders whose time has come when it starts and every 15 seconds, also in development mode. No model takes part, so a reminder comes also when the agent cannot reply.
+
+- **Due:** each time becomes due once. When several times of a repeating reminder passed while the server was off, only the last of them becomes due.
+- **Sent:** each [device](#devices-that-get-notifications) that is on then gets one notification, and one more when a snooze ends. Its title is the time, such as `Due Fri 1 Jan 2027, 09:00`, and its body the words, or `Open Gengar to read it.` when they are hidden. At most 20 reminders are sent every 15 seconds, so of many with the same time some come a little later.
+- **Late:** a notification that is sent more than 5 minutes after its time says `Late, was due Fri 1 Jan 2027, 09:00`. After the server was off, each reminder that is due comes once in this way.
+- **Tried again:** only when it is certain that the push service does not have the notification: there was no connection, or the answer was 429 or 503. The second try is 5 seconds after the first, and the third and last 30 seconds after that. A reminder that was done, snoozed, deleted or given another time meanwhile is not tried again. A further try has the words as they are then, hidden or not, and goes only to devices that are still on.
+- **Never twice:** the send is noted before the first request. When the server stops or breaks off in the middle, or a push service gives no clear answer, that notification is not sent again.
+
+What became of it stands in `sendResult`: `sent` when the push service of at least one device took it, which does not say that the device showed it; `no_device` when no device was on; `not_delivered` when none took it, or 3 minutes after a send that was broken off. The reminder is due in every case. A push service that answers 404 or 410 no longer knows the device, which is then off.
+
 #### Devices that get notifications
 
 A device is a browser that the owner turned notifications on for. `PUT /api/push/device` takes what the browser's `PushSubscription` gives: the address at its push service and two keys, with which a notification is sealed so that only this browser can read it. The same address again replaces the keys. At most 10 devices are on at a time. No answer holds an address or a key of a device.
 
 `POST /api/push/others-off` turns off every device but the one with this address. Such a device is refused with 409 from then on, so it does not turn itself on again at its next visit, and `DELETE` does not change that. To turn it on, its browser has to make a new subscription, which has a new address. A device that `DELETE` turned off itself is forgotten. `DELETE` answers 204 also when no device has the address.
 
-`hideWords` holds for all devices. It is false at first.
+`hideWords` holds for all devices. It is false at first. While it is true, no notification that the server sends holds the words of a reminder, not even sealed. One that a push service has already taken cannot be called back, and can still show them.
 
 | Code | `error` |
 |---|---|

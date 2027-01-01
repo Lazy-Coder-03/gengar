@@ -174,6 +174,20 @@ sudo -u postgres dropdb gengar_before_20260111090000
 
 - The server brings the tables of an older backup up to date when it starts.
 - To go back to an older release, restore the backup that the setup made before it switched, with `--leave-stopped`, then run the `setup.sh` of the older commit, which starts the service. Without that option the newer release would start at once and change the restored tables, and the older one cannot run on those. A restart of the machine in between starts the newer one too: then restore again.
+- Reminders go back to how they were at the backup. What was due by then or came due since, and is unsent in the backup, is sent again after the start, marked late, also when it was sent or done in the meantime. A repeating one is sent for its last time only.
+- A device that was turned off after the backup is on again, and words that were hidden after it are shown again, both from the first moment. When that must not happen, as with a lost phone, restore with `--leave-stopped`, hide the words and turn every device off, and only then start the service:
+
+  ```
+  sudo deploy/praho/restore.sh nightly-20260110T024000Z.dump --leave-stopped
+  sudo -u gengar psql --no-psqlrc --dbname gengar --single-transaction --set ON_ERROR_STOP=1 \
+    --command 'update push_settings set hide_words = true' \
+    --command 'update push_devices set stopped_at = now() where stopped_at is null' \
+    && sudo systemctl start gengar
+  ```
+
+  After the first command the script speaks of the `setup.sh` of an older commit, which does not apply here, and the machine must not restart before the second command is done, since a restart starts the service.
+
+  Then turn on each device that you want again, as a new one, and show the words again if you like. A backup from before there were devices has neither table, so it needs none of this.
 - The agent's sessions are not in the backup. A chat that was deleted after the backup comes back without its session, so its next reply fails: clear the chat, and it goes on with a new one.
 
 ## Before the first run
