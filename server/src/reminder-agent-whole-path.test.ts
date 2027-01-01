@@ -28,6 +28,8 @@ const databaseTest = test.skipIf(databaseUrl === undefined);
 
 // Thursday 31 December 2026, 18:04 in Kolkata.
 const now = () => new Date('2026-12-31T12:34:00Z');
+type ReminderSettings = Parameters<typeof createAgentModel>[0]['reminders'];
+
 const REPLY_WAIT = { timeout: 70_000, interval: 20 };
 // The agent's program starts once for each reply, which takes longer beside other work.
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 60_000 });
@@ -60,8 +62,11 @@ afterEach(async () => {
   await rm(folder, { recursive: true });
 });
 
-/** A new chat with the agent's real program, which has the tools that it has on the server. */
-async function openChat() {
+/**
+ * A new chat with the agent's real program, which has the tools that it has on the server. One from
+ * before the reminder tools gets them with `restart`.
+ */
+async function openChat({ isFromBeforeTheTools = false } = {}) {
   const steps: ScriptedStep[] = [];
   const api = await createStandInModelApi(steps);
   const query = ({ prompt, options = {} }: Parameters<typeof queryAgent>[0]) => {
@@ -75,20 +80,22 @@ async function openChat() {
     });
   };
   const devices = createPushDevices({ pool, mode: { name: 'access' }, now });
-  const model = createAgentModel({
+  const settings = {
     apiKey: 'not-a-real-key',
     configDirectory: join(folder, 'config'),
     path: '/usr/bin:/bin',
     home: folder,
     memory: await createMemoryParts(pool).loadAgentTools(),
-    reminders: {
-      server: (origin) => createReminderTools({ reminders, devices, origin, now }),
-      toolNames: REMINDER_TOOL_NAMES,
-      instructions: REMINDER_INSTRUCTIONS,
-    },
     query: query as unknown as typeof queryAgent,
-  });
-  const replies = createReplies({ store, model });
+  };
+  const reminderTools: ReminderSettings = {
+    server: (origin) => createReminderTools({ reminders, devices, origin, now }),
+    toolNames: REMINDER_TOOL_NAMES,
+    instructions: REMINDER_INSTRUCTIONS,
+  };
+  const startServer = (tools?: ReminderSettings) =>
+    createReplies({ store, model: createAgentModel({ ...settings, reminders: tools }) });
+  let replies = startServer(isFromBeforeTheTools ? undefined : reminderTools);
   const chatId = await store.createChat();
 
   async function endOf(replyId: string) {
@@ -104,6 +111,10 @@ async function openChat() {
     async say(text: string, turnSteps: ScriptedStep[], files?: { id: string; name: string }[]) {
       steps.push(...turnSteps);
       await endOf(await replies.start({ chatId, text, sendId: randomUUID(), files }));
+    },
+    /** The same chat on a server that gives the reminder tools. */
+    restart() {
+      replies = startServer(reminderTools);
     },
     compact: async () => endOf(await replies.compact(chatId)),
     /** What is stored of the steps, which the page reads. */
@@ -215,4 +226,23 @@ databaseTest('a message sets a reminder, and text of others changes none', async
 
   const logged = JSON.stringify(logs.flatMap((log) => log.mock.calls));
   expect(logged).not.toMatch(/electrician|letter/i);
+});
+
+databaseTest('a chat from before the tools is compacted through its cache', async () => {
+  const chat = await openChat({ isFromBeforeTheTools: true });
+  try {
+    await chat.say('Good morning', []);
+    chat.restart();
+    await chat.say('What comes today?', []);
+    await chat.compact();
+  } finally {
+    await chat.close();
+  }
+
+  const [first, ...others] = chat.requests.map(beginningOf);
+  const [withTools, ...afterThem] = others;
+  expect(first).not.toContain('mcp__reminders__set');
+  expect(withTools).toContain('mcp__reminders__set');
+  expect(afterThem.length).toBeGreaterThan(0);
+  for (const other of afterThem) expect(other).toBe(withTools);
 });

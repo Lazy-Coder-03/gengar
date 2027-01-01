@@ -958,6 +958,39 @@ test('a device that the server no longer has calls the others others', async () 
   expect(screen.getByText(/^Notifications are still set for 1 device,/)).toBeDefined();
 });
 
+test('a press that did not reach the server leaves the others others', async () => {
+  const { browser } = await turnOnHere();
+  await findItOff();
+  const words = 'Notifications are on for 1 other device.';
+  browser.pushManager.subscribe.mockRejectedValueOnce(new DOMException('', 'AbortError'));
+  await press(button('Turn on notifications'));
+  expect(screen.getByText(/^This browser did not reach its push service/)).toBeDefined();
+  expect(screen.getByText(words)).toBeDefined();
+});
+
+test('what another tab learns of the device holds in this one', async () => {
+  const { browser } = await turnOnHere();
+  browser.Notification.permission = 'denied';
+  serverSays({ devicesOn: 1 });
+  await look();
+  expect(screen.getByText(/^Notifications are still set for 1 device,/)).toBeDefined();
+  localStorage.setItem('gengar.notifications-dropped', 'yes');
+  act(() => void window.dispatchEvent(new StorageEvent('storage')));
+  expect(screen.getByText('Notifications are on for 1 other device.')).toBeDefined();
+});
+
+test('a device that turned off the others can still be counted itself', async () => {
+  const { browser } = await turnOnHere();
+  serverSays({ devicesOn: 2 });
+  await look();
+  serverSays({ devicesOn: 1 });
+  await press(button('Turn off on the others'));
+  expect(api.turnOffOthers).toHaveBeenCalledOnce();
+  browser.Notification.permission = 'denied';
+  await look();
+  expect(screen.getByText(/^Notifications are still set for 1 device,/)).toBeDefined();
+});
+
 test('a device that learns by its press that it is off calls the others others', async () => {
   await turnOnHere();
   api.turnOnDevice.mockResolvedValue(STOPPED);
