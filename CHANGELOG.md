@@ -4,6 +4,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- A new page, Reminders, in the chat list over Memories. Set a reminder for a day and a time, once or repeating. Change it, snooze it, mark it as done, pause or delete it, and bring a deleted one back for 7 days. Reminders show only on this page so far, with no notification on your phone yet (#534).
 - When the first meeting did not open and you try again on a low window, its row stays where it is until the answer comes. Another tap no longer opens the archived chats (#522).
 
 ## 0.6.0 (2027-01-01)

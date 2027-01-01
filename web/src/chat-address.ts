@@ -145,6 +145,13 @@ export function useChatAddress(onBackOrForward?: () => void) {
     setOverChat({ memories: { memoryId } });
   }
 
+  function openReminders() {
+    const remindersNow = remindersFromAddress();
+    if (remindersNow && remindersNow.reminderId === undefined) return;
+    history.pushState(null, '', '/reminders');
+    setOverChat({ reminders: {} });
+  }
+
   /** Adds no step to the history. */
   function replaceMemories(place: MemoriesPlace) {
     history.replaceState(null, '', memoriesAddress(place));
@@ -164,6 +171,7 @@ export function useChatAddress(onBackOrForward?: () => void) {
     openMemories,
     openMemory,
     replaceMemories,
+    openReminders,
     forgetLastChat,
   };
 }

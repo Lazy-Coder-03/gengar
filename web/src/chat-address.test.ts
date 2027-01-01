@@ -607,3 +607,21 @@ test('a page loaded over a form hears that it is back at the list, however soon'
   expect(back).toHaveBeenCalledTimes(2);
   expect(history.state).toBeNull();
 });
+
+test('the link leads to the reminders with one step, and to the list from one of them', async () => {
+  const page = loadPage('/chats/7');
+  const stepsBefore = history.length;
+  act(() => page.current.openReminders());
+  expect(location.pathname).toBe('/reminders');
+  expect(page.current).toMatchObject({ reminders: {}, memories: undefined, chatId: '7' });
+  const { reminders } = page.current;
+  act(() => page.current.openReminders());
+  expect(history.length).toBe(stepsBefore + 1);
+  // The same place, so that an open form keeps what was typed.
+  expect(page.current.reminders).toBe(reminders);
+
+  await goTo('/reminders/12');
+  act(() => page.current.openReminders());
+  expect(location.pathname).toBe('/reminders');
+  expect(page.current.reminders).toEqual({});
+});

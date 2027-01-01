@@ -74,6 +74,16 @@ async function waitForPause(page: Page) {
   await page.waitForTimeout(500);
 }
 
+/** From the chat, as the owner comes, and not by the address. */
+async function openByLink(page: Page) {
+  await page.goto('/');
+  const opener = page.getByRole('button', { name: 'Open the chat list' });
+  if (await opener.isVisible()) await opener.click();
+  const list = page.getByRole('navigation', { name: 'Chats' }).filter({ visible: true });
+  await list.getByRole('link', { name: 'Reminders' }).click();
+  await expect(page).toHaveURL(/\/reminders$/);
+}
+
 async function openForm(page: Page) {
   const opener = region(page).getByRole('button', { name: 'New reminder' });
   await expect(opener).toBeVisible();
@@ -168,6 +178,34 @@ for (const { width, height, textSize } of WIDTHS) {
     expect((await placeOf(save)).right).toBeCloseTo(column.right, 0);
     expect(await region(page).evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
   });
+
+  test(`Reminders stands over Memories at ${width} px with text at ${textSize}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await answerReminders(page, 1);
+    await page.goto('/');
+    await setTextSize(page, textSize);
+    const opener = page.getByRole('button', { name: 'Open the chat list' });
+    if (await opener.isVisible()) await opener.click();
+    const list = page.getByRole('navigation', { name: 'Chats' }).filter({ visible: true });
+    const reminders = list.getByRole('link', { name: 'Reminders' });
+    const memories = list.getByRole('link', { name: 'Memories' });
+    await reminders.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    const over = await reminders.boundingBox();
+    const under = await memories.boundingBox();
+    expect(over?.height).toBeGreaterThanOrEqual(44);
+    expect((over?.y ?? 0) + (over?.height ?? 0)).toBeCloseTo(under?.y ?? 0, 0);
+    expect(over?.width).toBe(under?.width);
+    expect(await cutIn(reminders)).toBeLessThanOrEqual(0);
+
+    await reminders.click();
+    await expect(page).toHaveURL(/\/reminders$/);
+    await expect(page.getByText('Bill 1.')).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(region(page)).toBeFocused();
+  });
 }
 
 test('on a low page a refusal comes into sight', async ({ page }) => {
@@ -237,8 +275,7 @@ test('Back and Cancel lead from the form to the open row, and Forward stays ther
   page,
 }) => {
   await answerReminders(page, 40);
-  await page.goto('/');
-  await page.goto('/reminders');
+  await openByLink(page);
   const row = region(page).getByRole('listitem').filter({ hasText: 'Bill 30.' });
   const edit = row.getByRole('button', { name: 'Edit' });
   await expect(row).toHaveCount(1);
@@ -342,7 +379,7 @@ test('a reminder is made, deleted and brought back on the server itself', async 
   const words = `Repot the fern ${randomUUID().slice(0, 8)}`;
   const sunday = comingDay(0);
   const monday = comingDay(1);
-  await page.goto('/reminders');
+  await openByLink(page);
   await openForm(page);
   await field(page, 'What').fill(words);
   await field(page, 'Day').fill(sunday.value);
