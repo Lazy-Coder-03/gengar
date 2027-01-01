@@ -1,0 +1,70 @@
+.one-loop-danger {
+  display: flex;
+  gap: var(--space-8);
+  color: var(--color-danger);
+}
+
+.one-loop-danger > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* A name and a state line that hold one long word break inside it. */
+.one-loop {
+  overflow-wrap: anywhere;
+}
+
+.one-loop-state {
+  margin-bottom: var(--space-16);
+}
+
+.one-loop-show-command {
+  display: block;
+  /* 104 by 48 at the default text size, and larger with the words in it. */
+  min-width: 6.5rem;
+  max-width: 100%;
+  min-height: 3rem;
+  margin-top: var(--space-12);
+  padding: 0 var(--space-16);
+  /* Seen where the colours of the device leave no fill. */
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  background: var(--color-link);
+  color: var(--color-page);
+  font: var(--font-body);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .one-loop-show-command:hover {
+    background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
+  }
+}
+
+.one-loop-show-command:active {
+  background: color-mix(in srgb, var(--color-link) 75%, var(--color-text));
+}
+
+.one-loop-facts {
+  margin-top: var(--space-16);
+}
+
+.one-loop > .one-loop-warning {
+  margin-bottom: var(--space-12);
+}
+
+/* The text's own box clips it, so that marks stacked on a letter cover neither the warning nor the
+   lines around it. */
+.one-loop-task > .memory-text {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.one-loop-task[data-whole="false"] > .memory-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}

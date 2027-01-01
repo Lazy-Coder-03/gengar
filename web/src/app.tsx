@@ -66,6 +66,7 @@ import {
   useModelChoice,
 } from './model-choice.ts';
 import { ModelSheet } from './model-sheet.tsx';
+import { OneLoop } from './one-loop.tsx';
 import {
   PointList,
   PointsNotLoaded,
@@ -275,8 +276,10 @@ export function App(props: AppProps) {
   const { memories: memoriesPlace, reminders: remindersPlace, forgetLastChat } = address;
   const { loopId, runId } = address.loops ?? {};
   const isAtRun = loopId !== undefined && runId !== undefined;
+  const isAtLoop = loopId !== undefined && runId === undefined;
   // The chat is still open behind each of them, but nothing of it shows or is heard.
-  const isChatBehind = memoriesPlace !== undefined || remindersPlace !== undefined || isAtRun;
+  const isChatBehind =
+    memoriesPlace !== undefined || remindersPlace !== undefined || isAtLoop || isAtRun;
   const shownChatId = isChatBehind ? undefined : chatId;
   const chatApi = useMemo(() => forgetsWhatIsUndone(api, memoriesVisits), [api, memoriesVisits]);
   // Once the page is looked at again, the login can have come back in another tab.
@@ -402,8 +405,9 @@ export function App(props: AppProps) {
     place: [
       chat.chatKey,
       isChatBehind,
-      // A step from the memories to the reminders or to a run leads to another place too.
+      // A step from the memories to the reminders, a loop or a run leads to another place too.
       remindersPlace !== undefined,
+      loopId,
       runId,
       listView,
       isDrawerOpen,
@@ -669,6 +673,12 @@ export function App(props: AppProps) {
     if (memoriesPlace && (openedFrom === undefined || isListed)) target = openedFrom;
     if (target === undefined) openNewChat();
     else openChat(target);
+  }
+
+  function leaveForLoops() {
+    returnShowsRing.current = isRingInPane();
+    settleOnLeavingPage();
+    address.openLoops();
   }
 
   function leaveForLoop(id: string) {
@@ -1289,6 +1299,7 @@ export function App(props: AppProps) {
         ),
       }
     : undefined;
+  const loopPage = isAtLoop ? { name: 'Loop', heading: 'Reminders and loops' } : undefined;
 
   return (
     <>
@@ -1298,7 +1309,7 @@ export function App(props: AppProps) {
         isNewChat={chatId === undefined}
         memories={memoriesPlace}
         isAtReminders={remindersPlace !== undefined}
-        page={runPage}
+        page={loopPage ?? runPage}
         announcement={statusLine.words}
         menuButton={
           chatId !== undefined &&
@@ -1404,6 +1415,21 @@ export function App(props: AppProps) {
               takeBack={statusLine.takeBack}
               noteForm={noteReminderForm}
               formStep={address.formStep}
+            />
+          </HoldsTypedText>
+        ) : isAtLoop ? (
+          <HoldsTypedText value={holdsTypedText}>
+            <OneLoop
+              key={loopId}
+              loopId={loopId}
+              api={loopsApi}
+              isReloading={login.isReloading}
+              hasLoginEnded={login.notice !== undefined}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
+              onLoginEnded={login.handleEnded}
+              onOpenLoops={leaveForLoops}
+              onOpenRun={(openedRunId) => address.openRun(loopId, openedRunId)}
             />
           </HoldsTypedText>
         ) : isAtRun ? (
