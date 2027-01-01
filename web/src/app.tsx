@@ -38,6 +38,7 @@ import { tokensAbout } from './figure-words.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
 import { ContextControl, ModelControl } from './ledge-controls.tsx';
+import { useLinkOutOfChat } from './link-out-of-chat.ts';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { HoldsTypedText, loginEndedWords } from './login-ended-line.tsx';
@@ -100,7 +101,7 @@ import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
 import { type ActName, BOX_NOT_EMPTY, IN_BOX_AGAIN, MOST_FILES, useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
 import { useCommandList } from './use-command-list.ts';
-import { UNCOVERED } from './use-counted-press.ts';
+import { bringIntoView, UNCOVERED } from './use-counted-press.ts';
 import { useCredit } from './use-credit.ts';
 import { useFirstMeeting } from './use-first-meeting.ts';
 import { useLateBackup } from './use-late-backup.ts';
@@ -499,7 +500,8 @@ export function App(props: AppProps) {
     if (isGone && chatId !== undefined) closeMenuOf(chatId);
   }, [isGone, chatId, closeMenuOf]);
 
-  const returnShowsRing = useFocusOnReturn(isChatBehind);
+  const linkOut = useLinkOutOfChat(chat.chatKey);
+  const returnShowsRing = useFocusOnReturn(isChatBehind, linkOut.find);
   const isPageLinkPressed = useRef(false);
   // After the frame has given the focus to what scrolls, and the drawer to what opened it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each step takes the focus once
@@ -586,6 +588,7 @@ export function App(props: AppProps) {
   }
 
   function openListedChat(id: string) {
+    linkOut.forget();
     hideNoticeOfLeftPage();
     settleOnLeavingPage();
     openChat(id);
@@ -1926,8 +1929,11 @@ function startSentenceOf(createdAt: string) {
   return `This chat was started on ${day} at ${unbrokenTime}.`;
 }
 
-/** Gives the focus of a page left by Back or Back to chat to the messages, not to the keyboard. */
-function useFocusOnReturn(isChatBehind: boolean) {
+/**
+ * Gives the focus of a page left by Back or Back to chat to the link that led there, which it brings
+ * into view, or else to the messages, and not to the keyboard.
+ */
+function useFocusOnReturn(isChatBehind: boolean, findLinkOut: () => HTMLElement | undefined) {
   const showsRing = useRef(false);
   const wasChatBehind = useRef(isChatBehind);
   useEffect(() => {
@@ -1935,9 +1941,15 @@ function useFocusOnReturn(isChatBehind: boolean) {
     wasChatBehind.current = isChatBehind;
     // What had the focus is gone. A press in the chat list keeps it there.
     if (hasReturned && document.activeElement === document.body) {
-      focusMessageList(showsRing.current);
+      const link = findLinkOut();
+      if (!link) {
+        focusMessageList(showsRing.current);
+        return;
+      }
+      bringIntoView(link);
+      link.focus({ preventScroll: true, focusVisible: showsRing.current });
     }
-  }, [isChatBehind]);
+  }, [isChatBehind, findLinkOut]);
   return showsRing;
 }
 

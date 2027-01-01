@@ -12858,6 +12858,55 @@ describe('the reminders', () => {
     expect(api.readChat).toHaveBeenCalledTimes(readsBefore);
   });
 
+  describe('the way back to a chat that a link led out of', () => {
+    const links = () => within(messageList()).getAllByRole('link', { name: 'Show reminder' });
+
+    async function leaveByLastLink() {
+      const toolCalls = [
+        reminderStep('set', setAnswer, { textPosition: 4 }),
+        reminderStep('set', setAnswer, { textPosition: 4, id: '92' }),
+      ];
+      api.readChat.mockResolvedValue(ok([message('assistant', 'Yes.', { toolCalls })]));
+      remindersApi.readReminders.mockResolvedValue(remindersList([{ ...electrician, id: '7' }]));
+      await openPage('/chats/1');
+      expect(links()).toHaveLength(2);
+      await press(links()[1] as HTMLElement);
+      expect(document.location.pathname).toBe('/reminders/7');
+    }
+
+    test.each([
+      ['Back to chat', () => press(backToChat())],
+      ['Back', () => goBack()],
+    ])('%s brings that link into view, with the focus', async (_name, goBackToChat) => {
+      await leaveByLastLink();
+      const shown = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mock.contexts;
+      await goBackToChat();
+      expect(document.activeElement).toBe(links()[1]);
+      expect(shown.at(-1)).toBe(links()[1]);
+    });
+
+    test('a later press in the messages, or a way out of another place, leaves no link', async () => {
+      await leaveByLastLink();
+      await press(backToChat());
+      await press(messageList());
+      await goTo('/reminders');
+      await press(backToChat());
+      expect(document.activeElement).toBe(messageList());
+    });
+
+    test('a chat opened from the list begins at its end', async () => {
+      isDesktop = true;
+      await leaveByLastLink();
+      const shown = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mock.contexts;
+      const inList = column().getByRole('link', { name: /Repot the fern/ });
+      fireEvent.click(inList);
+      await settle();
+      expect(links()).toHaveLength(2);
+      expect(document.activeElement).not.toBe(links()[1]);
+      expect(shown).not.toContain(links()[1]);
+    });
+  });
+
   test('a link of a line takes the notice of an ended login away, as any step to a page', async () => {
     const toolCalls = [reminderStep('set', setAnswer, { textPosition: 4 })];
     api.readChat.mockResolvedValue(ok([message('assistant', 'Yes.', { toolCalls })]));
