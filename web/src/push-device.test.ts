@@ -341,6 +341,55 @@ test('turning off tells the server first, and then ends the subscription', async
   expect(api.turnOffDevice).toHaveBeenCalledTimes(2);
 });
 
+describe('the example, once the device is off', () => {
+  async function turnOnBesideReminder() {
+    const browser = installPushBrowser({ permission: 'granted' });
+    await browser.showNotification('Mon 4 Jan, 09:00', { tag: 'of-a-reminder' });
+    expect(await turnOnPush(api)).toBeUndefined();
+    expect(browser.titlesShown()).toEqual(['Mon 4 Jan, 09:00', 'Notifications are on']);
+    return browser;
+  }
+
+  test('goes with Turn off, and the one of a reminder stays', async () => {
+    const browser = await turnOnBesideReminder();
+    expect(await turnOffPush(api)).toBeUndefined();
+    await vi.waitFor(() => expect(browser.titlesShown()).toEqual(['Mon 4 Jan, 09:00']));
+  });
+
+  test('goes at the visit that finds the device turned off from another one', async () => {
+    const browser = await turnOnBesideReminder();
+    api.turnOnDevice.mockResolvedValueOnce(STOPPED);
+    expect(await keepPushDevice(api)).toBe('off');
+    await vi.waitFor(() => expect(browser.titlesShown()).toEqual(['Mon 4 Jan, 09:00']));
+  });
+
+  test('stays where a visit gives the device a new subscription', async () => {
+    const browser = await turnOnBesideReminder();
+    api.readPush.mockResolvedValue({
+      ok: true,
+      value: { publicKey: OTHER_KEY, hideWords: false, devicesOn: 1 },
+    });
+    expect(await keepPushDevice(api)).toBe('on');
+    await vi.waitFor(() => expect(browser.getNotifications).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(browser.titlesShown()).toContain('Notifications are on');
+  });
+
+  test('stays where Turn off was not saved', async () => {
+    const browser = await turnOnBesideReminder();
+    api.turnOffDevice.mockResolvedValueOnce(noConnection);
+    expect(await turnOffPush(api)).toBe(NOT_SAVED);
+    expect(browser.titlesShown()).toContain('Notifications are on');
+  });
+
+  test('a browser that does not tell what it shows is off all the same', async () => {
+    const browser = await turnOnBesideReminder();
+    browser.getNotifications.mockRejectedValue(new DOMException('no storage'));
+    expect(await turnOffPush(api)).toBeUndefined();
+    expect(browser.subscription()).toBeNull();
+  });
+});
+
 test('a subscription that the browser keeps is not turned off', async () => {
   const browser = installPushBrowser({ permission: 'granted' });
   vi.mocked(browser.subscribe(PUBLIC_KEY).unsubscribe).mockResolvedValue(false);

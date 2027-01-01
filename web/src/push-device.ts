@@ -104,16 +104,32 @@ export async function turnOnPush(api: PushApi): Promise<string | undefined> {
   return isRefusedDevice(answer) ? answer.failure.sentence : NOT_SAVED;
 }
 
+const EXAMPLE = 'example';
+
 /** Shows whether this device displays them, and not that the push service delivers. */
 async function showExample(registration: ServiceWorkerRegistration) {
   try {
     await registration.showNotification('Notifications are on', {
       body: 'Reminders come like this.',
       icon: '/icon-192.png',
-      tag: 'example', // so that there is never a second one
+      tag: EXAMPLE, // so that there is never a second one
     });
   } catch {
     // The browser refuses to show it, and the device is on all the same.
+  }
+}
+
+/** It says that notifications are on, which is no longer true. */
+async function closeExample() {
+  try {
+    const registration = await inTime(navigator.serviceWorker.getRegistration());
+    if (!registration) return;
+    const shown = await inTime(registration.getNotifications({ tag: EXAMPLE }));
+    // With a new subscription in the place of the old one it is true again.
+    if (isWanted) return;
+    for (const example of shown) example.close();
+  } catch {
+    // The browser does not tell what it shows, and the device is off all the same.
   }
 }
 
@@ -228,10 +244,12 @@ async function forget(api: PushApi, subscription: PushSubscription) {
 async function letGo(subscription: PushSubscription): Promise<boolean> {
   isWanted = false;
   try {
-    return await inTime(subscription.unsubscribe());
+    if (!(await inTime(subscription.unsubscribe()))) return false;
   } catch {
     return false;
   }
+  void closeExample(); // no press waits for it
+  return true;
 }
 
 /** The server refuses further members, such as the end that a browser can give. */
