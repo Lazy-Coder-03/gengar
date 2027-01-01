@@ -71,6 +71,8 @@ import {
   savedWords,
   useFocusAfterSave,
 } from './point-list.tsx';
+import type { PushApi } from './push-api.ts';
+import { usePush } from './push-device-state.ts';
 import { Question } from './question.tsx';
 import { useTapOnNotification } from './reminder-notifications-tap.ts';
 import { RemindersPage } from './reminders-page.tsx';
@@ -219,6 +221,7 @@ type AppProps = {
   api: Api;
   memoriesApi: MemoriesApi;
   remindersApi: RemindersApi;
+  pushApi: PushApi;
   meetingApi: MeetingApi;
   openReplyStream: OpenReplyStream;
   drafts: Drafts;
@@ -232,7 +235,8 @@ export function tellUploadLoginEnded() {
 }
 
 export function App(props: AppProps) {
-  const { api, memoriesApi, remindersApi, meetingApi, openReplyStream, drafts, uploads } = props;
+  const { api, memoriesApi, remindersApi, pushApi, meetingApi } = props;
+  const { openReplyStream, drafts, uploads } = props;
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   // Held here, because the column and the drawer show the same view.
   const [listView, setListView] = useState<ChatListView>('chats');
@@ -323,6 +327,7 @@ export function App(props: AppProps) {
   const credit = useCredit({ api, onLoginEnded: login.handleEnded });
   const lateBackup = useLateBackup(api);
   const reminders = useReminders(remindersApi, remindersPlace, login.handleEnded);
+  usePush(pushApi);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);

@@ -175,7 +175,17 @@ sudo -u postgres dropdb gengar_before_20260111090000
 - The server brings the tables of an older backup up to date when it starts.
 - To go back to an older release, restore the backup that the setup made before it switched, with `--leave-stopped`, then run the `setup.sh` of the older commit, which starts the service. Without that option the newer release would start at once and change the restored tables, and the older one cannot run on those. A restart of the machine in between starts the newer one too: then restore again.
 - Reminders go back to how they were at the backup. What was due by then or came due since, and is unsent in the backup, is sent again after the start, marked late, also when it was sent or done in the meantime. A repeating one is sent for its last time only.
-- A device that was turned off after the backup is on again, and words that were hidden after it are shown again, both from the first moment. When that must not happen, as with a lost phone, restore with `--leave-stopped`, hide the words and turn every device off, and only then start the service:
+- A device that was turned off after the backup is on again, and words that were hidden after it are shown again, both from the first moment. When that must not happen, as with a lost phone, restore with `--leave-stopped`, hide the words and turn every device off, and only then start the service, as the commands below do.
+
+  For a lost phone, end its login first. A device that the backup does not know turns itself on again at its next visit, as long as its login holds, also when it was turned off from another device and has not been opened since. That is one that was turned on after the backup, and every one when the backup is from before there were devices. Open this address on any device, with the name of your Gengar in it:
+
+  ```
+  https://gengar.example.com/cdn-cgi/access/logout
+  ```
+
+  It revokes your session across all applications behind Cloudflare Access, on every device, and tokens that were issued before stop being accepted in 20 to 30 seconds ([Session management](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/)). A user whose identity is still active can start a new session, so make sure that the phone cannot sign in to the account that you log in with.
+
+  Then restore, hide the words, turn every device off and start the service:
 
   ```
   sudo deploy/praho/restore.sh nightly-20260110T024000Z.dump --leave-stopped
@@ -187,7 +197,7 @@ sudo -u postgres dropdb gengar_before_20260111090000
 
   After the first command the script speaks of the `setup.sh` of an older commit, which does not apply here, and the machine must not restart before the second command is done, since a restart starts the service.
 
-  Then turn on each device that you want again, as a new one, and show the words again if you like. A backup from before there were devices has neither table, so it needs none of this.
+  Then turn on each device that you want again, as a new one, and show the words again if you like. A backup from before there were devices has neither table, so it needs none of these commands.
 - The agent's sessions are not in the backup. A chat that was deleted after the backup comes back without its session, so its next reply fails: clear the chat, and it goes on with a new one.
 
 ## Before the first run

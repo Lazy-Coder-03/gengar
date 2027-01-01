@@ -6,6 +6,7 @@ import { createDrafts } from './drafts.ts';
 import { createMeetingApiFake } from './meeting-api-fake.ts';
 import { createMemoriesApiFake } from './memories-api-fake.ts';
 import { type Prepared, preparedFile } from './picture.ts';
+import { createPushApiFake } from './push-api-fake.ts';
 import { createRemindersApiFake } from './reminders-api-fake.ts';
 import type {
   Answer,
@@ -232,6 +233,7 @@ async function openPage(address: string, prepare?: (file: File) => Promise<Prepa
         api={api}
         memoriesApi={createMemoriesApiFake()}
         remindersApi={createRemindersApiFake()}
+        pushApi={createPushApiFake()}
         meetingApi={createMeetingApiFake()}
         openReplyStream={openStream}
         drafts={drafts}
