@@ -67,6 +67,22 @@ test.each<[string, Row[]]>([
   expect(onPress).toHaveBeenLastCalledWith('Run 8');
 });
 
+test('a later move of another row leaves the time of the first one', () => {
+  const grown = { name: 'Run 9', height: 90 };
+  const last = { name: 'Run 7', height: 50 };
+  const { rerender } = render(<Region rows={[...first, last]} />);
+  rerender(<Region rows={[first[0], grown, first[2], last] as Row[]} />);
+  act(() => void vi.advanceTimersByTime(50));
+  rerender(<Region rows={[first[0], grown, { name: 'Run 8', height: 70 }, last] as Row[]} />);
+  press('Run 8');
+  expect(onPress).not.toHaveBeenCalled();
+
+  act(() => void vi.advanceTimersByTime(350));
+  press('Run 8');
+  press('Run 7');
+  expect(onPress.mock.calls).toEqual([['Run 8']]);
+});
+
 test('the first rows, and rows that only follow, hold nothing back', () => {
   const { rerender } = render(<Region rows={first} />);
   press('Run 8');
