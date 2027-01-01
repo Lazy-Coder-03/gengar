@@ -19,6 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 async function settle() {
@@ -28,6 +29,10 @@ async function settle() {
 async function look() {
   act(() => void window.dispatchEvent(new Event('focus')));
   await settle();
+}
+
+async function waitMinutes(minutes: number) {
+  await act(() => vi.advanceTimersByTimeAsync(minutes * 60_000));
 }
 
 async function arrive(placeAtFirst?: RemindersPlace) {
@@ -67,6 +72,68 @@ test('the reminders are read again at a look', async () => {
 
   act(() => void document.dispatchEvent(new Event('visibilitychange')));
   expect(api.readReminders).toHaveBeenCalledTimes(3);
+});
+
+test('while the page is in front the reminders are read once a minute', async () => {
+  const { result, unmount } = await arrive();
+  api.readReminders.mockResolvedValue(remindersList([reminder('7')]));
+  await act(() => vi.advanceTimersByTimeAsync(59_999));
+  expect(api.readReminders).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(api.readReminders).toHaveBeenCalledTimes(2);
+  expect(result.current.list?.reminders).toEqual([reminder('7')]);
+  await waitMinutes(3);
+  expect(api.readReminders).toHaveBeenCalledTimes(5);
+  unmount();
+  await waitMinutes(3);
+  expect(api.readReminders).toHaveBeenCalledTimes(5);
+});
+
+test('a hidden page reads nothing, and a look at it reads at once', async () => {
+  await arrive();
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await waitMinutes(3);
+  expect(api.readReminders).toHaveBeenCalledOnce();
+  visibility.mockReturnValue('visible');
+  act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  expect(api.readReminders).toHaveBeenCalledTimes(2);
+  await waitMinutes(1);
+  expect(api.readReminders).toHaveBeenCalledTimes(3);
+});
+
+test('at the reminders none is read by itself', async () => {
+  const { rerender } = await arrive({});
+  await waitMinutes(3);
+  expect(api.readReminders).toHaveBeenCalledOnce();
+  rerender(undefined);
+  await waitMinutes(1);
+  expect(api.readReminders).toHaveBeenCalledTimes(2);
+});
+
+test('none is read by itself beside a read that waits for its answer', async () => {
+  const reads = holdReads();
+  const { result } = await arrive();
+  await waitMinutes(2);
+  expect(reads).toHaveLength(1);
+  // A look reads also then, and the earlier answer leaves one that waits.
+  await look();
+  await act(async () => reads[0]?.(remindersList([reminder('7')])));
+  await waitMinutes(1);
+  expect(reads).toHaveLength(2);
+  await act(async () => reads[1]?.(remindersList([reminder('8')])));
+  expect(result.current.list?.reminders).toEqual([reminder('8')]);
+  await waitMinutes(1);
+  expect(reads).toHaveLength(3);
+});
+
+test('a read by itself that fails asks for no login, and the next look does', async () => {
+  const { result } = await arrive();
+  api.readReminders.mockResolvedValue(loginEnded);
+  await waitMinutes(1);
+  expect(result.current.problem).toBe('login-ended');
+  expect(onLoginEnded).not.toHaveBeenCalled();
+  await look();
+  expect(onLoginEnded).toHaveBeenCalledOnce();
 });
 
 test('each step to an address of the reminders reads them, and nothing else about it does', async () => {

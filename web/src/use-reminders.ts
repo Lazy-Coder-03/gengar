@@ -3,6 +3,8 @@ import type { RemindersPlace } from './chat-address.ts';
 import { useReadAtEachLook } from './loaded-chats.ts';
 import type { Reminder, RemindersApi, RemindersList } from './reminders-types.ts';
 
+const MILLISECONDS_BETWEEN_READS = 60_000;
+
 export type RemindersRead = {
   list?: RemindersList; // stays when a later read fails
   listedAt?: RemindersPlace; // the place of the page when this list was asked for
@@ -11,8 +13,9 @@ export type RemindersRead = {
 };
 
 /**
- * All reminders, read as the app starts, at each look at it and at each step to an address of theirs.
- * `place` is a new object at each such step.
+ * All reminders, read as the app starts, at each look at it, at each step to an address of theirs,
+ * and once a minute while it is in front elsewhere, since one can come due there. `place` is a new
+ * object at each such step.
  */
 export function useReminders(
   api: RemindersApi,
@@ -21,6 +24,7 @@ export function useReminders(
 ) {
   const [reminders, setReminders] = useState<RemindersRead>({});
   const newestRead = useRef(0);
+  const readsUnderWay = useRef(0);
   const newestListed = useRef(0); // the read that the list is from
   const placeRef = useRef(place);
   // Kept apart from read, so that a new callback does not start a new read.
@@ -29,27 +33,33 @@ export function useReminders(
     loginEndedRef.current = onLoginEnded;
   });
 
-  const read = useCallback(async () => {
-    newestRead.current += 1;
-    const thisRead = newestRead.current;
-    const askedAt = placeRef.current;
-    const answer = await api.readReminders();
-    // The app is gone, or a later read has started and this answer may be older than its own.
-    if (thisRead !== newestRead.current) return;
+  const readAndTell = useCallback(
+    async (tellLoginEnded?: () => void) => {
+      newestRead.current += 1;
+      const thisRead = newestRead.current;
+      const askedAt = placeRef.current;
+      readsUnderWay.current += 1;
+      const answer = await api.readReminders();
+      readsUnderWay.current -= 1;
+      // The app is gone, or a later read has started and this answer may be older than its own.
+      if (thisRead !== newestRead.current) return;
 
-    if (answer.ok) {
-      newestListed.current = thisRead;
-      setReminders({ list: answer.value, listedAt: askedAt });
-      return;
-    }
-    const isLoginEnded = answer.failure.kind === 'login-ended';
-    if (isLoginEnded) loginEndedRef.current();
-    setReminders((before) => ({
-      ...before,
-      failedAt: askedAt,
-      problem: isLoginEnded ? 'login-ended' : 'failed',
-    }));
-  }, [api]);
+      if (answer.ok) {
+        newestListed.current = thisRead;
+        setReminders({ list: answer.value, listedAt: askedAt });
+        return;
+      }
+      const isLoginEnded = answer.failure.kind === 'login-ended';
+      if (isLoginEnded) tellLoginEnded?.();
+      setReminders((before) => ({
+        ...before,
+        failedAt: askedAt,
+        problem: isLoginEnded ? 'login-ended' : 'failed',
+      }));
+    },
+    [api],
+  );
+  const read = useCallback(() => readAndTell(() => loginEndedRef.current()), [readAndTell]);
 
   useEffect(() => {
     void read();
@@ -66,6 +76,17 @@ export function useReminders(
     placeRef.current = place;
     if (hasArrived) void read();
   }, [place, read]);
+
+  const isAtReminders = place !== undefined;
+  useEffect(() => {
+    if (isAtReminders) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible' || readsUnderWay.current > 0) return;
+      // The owner has asked for nothing, so an ended login waits for the next look.
+      void readAndTell();
+    }, MILLISECONDS_BETWEEN_READS);
+    return () => clearInterval(timer);
+  }, [isAtReminders, readAndTell]);
 
   /** For a change that the server has stored, which shows also when no read brings it. */
   async function readAfterChange(changed: Reminder) {
