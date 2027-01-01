@@ -12708,4 +12708,111 @@ describe('the reminders', () => {
     await press(backToChat());
     expect(statusLine()).toBe('');
   });
+
+  describe('a message of the worker', () => {
+    let worker: EventTarget;
+
+    beforeEach(() => {
+      worker = new EventTarget();
+      // jsdom has none.
+      Object.defineProperty(navigator, 'serviceWorker', { value: worker, configurable: true });
+      remindersApi.readReminders.mockResolvedValue(remindersList([electrician, plants]));
+    });
+
+    afterEach(() => {
+      // The page lets go of it before it is gone.
+      cleanup();
+      Reflect.deleteProperty(navigator, 'serviceWorker');
+    });
+
+    /** As the worker tells the page of a tap on a notification. */
+    async function tap(data: unknown = { type: 'open-reminders', address: '/reminders/3' }) {
+      await act(async () => void worker.dispatchEvent(new MessageEvent('message', { data })));
+      await settle();
+    }
+
+    function rowOfAddress() {
+      return within(region()).getByText('Water the plants').closest('li');
+    }
+
+    test('a message of the worker opens the row, and the chat keeps what is typed', async () => {
+      await openPage('/chats/1');
+      const readsBefore = api.readChat.mock.calls.length;
+      fireEvent.change(field(), { target: { value: 'And in winter?' } });
+      await tap();
+      expect(document.location.pathname).toBe('/reminders/3');
+      expect(rowOfAddress()?.dataset.isMarked).toBe('true');
+      expect(document.activeElement).toBe(rowOfAddress());
+      await press(backToChat());
+      expect(title()).toBe('Repot the fern');
+      expect(field().value).toBe('And in winter?');
+      expect(api.readChat).toHaveBeenCalledTimes(readsBefore);
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    test.each<[string, () => Promise<unknown>]>([
+      ['the drawer', openDrawer],
+      ['the menu of the chat', () => openMenu()],
+      ['the question whether to delete', () => askToDelete()],
+      ['a sheet', () => press(screen.getByRole('button', { name: /^Model and effort/ }))],
+    ])('closes what lies over the page, and the row has the focus: %s', async (_, open) => {
+      await openPage('/chats/1');
+      await open();
+      expect(document.querySelector('dialog[open]')).not.toBeNull();
+      await tap();
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(document.activeElement).toBe(rowOfAddress());
+    });
+
+    test('keeps the correction that is typed at a memory', async () => {
+      memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+      await openPage('/memories/7');
+      await typeCorrection('Waters bed 7 at night');
+      await tap();
+      expect(document.activeElement).toBe(rowOfAddress());
+      await act(async () => {
+        history.back();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(document.location.pathname).toBe('/memories/7');
+      expect((await pressCorrect()).value).toBe('Waters bed 7 at night');
+    });
+
+    test('keeps the form that is open, and an ended login says what it would drop', async () => {
+      await openPage('/reminders');
+      await waitForButton();
+      await press(within(region()).getByRole('button', { name: 'New reminder' }));
+      fireEvent.change(screen.getByLabelText('What'), { target: { value: 'Oil the hinges' } });
+      await tap();
+      expect(screen.queryByRole('form')).toBeNull();
+      expect(document.activeElement).toBe(rowOfAddress());
+
+      remindersApi.readReminders.mockResolvedValue(loginEnded);
+      await lookAtPage();
+      expect(reload).not.toHaveBeenCalled();
+      expect(within(region()).getByRole('alert').textContent).toContain('drops');
+      await waitForButton();
+      await press(within(region()).getByRole('button', { name: 'New reminder' }));
+      expect(screen.getByLabelText<HTMLInputElement>('What').value).toBe('Oil the hinges');
+    });
+
+    test('a tap for the list gives the focus to what scrolls', async () => {
+      await openPage('/chats/1');
+      await tap({ type: 'open-reminders', address: '/reminders' });
+      expect(document.location.pathname).toBe('/reminders');
+      expect(document.activeElement).toBe(region());
+    });
+
+    test.each([
+      null,
+      'open-reminders',
+      { type: 'other', address: '/reminders/3' },
+      { type: 'open-reminders' },
+      { type: 'open-reminders', address: 7 },
+    ])('of another shape changes nothing: %j', async (data) => {
+      await openPage('/chats/1');
+      await tap(data);
+      expect(document.location.pathname).toBe('/chats/1');
+    });
+  });
 });
