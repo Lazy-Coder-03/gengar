@@ -35,6 +35,8 @@ const KOLKATA_OFFSET = 5.5 * HOUR;
 const START = new Date('2027-01-01T03:00:00Z').getTime();
 const END = new Date('2029-01-01T03:00:00Z').getTime();
 const LIVES = 4;
+/** More than any draw needs until each step has come often enough. */
+const MOST_LIVES = 10;
 /** Few enough that each is acted on often, and enough that each repeat is there. */
 const REMINDERS = 6;
 
@@ -388,12 +390,14 @@ databaseTest('two years of reminders in a drawn order', { timeout: 120_000 }, as
   const draw = drawsFrom(seed);
   const counts = new Map<string, number>();
   skipWaits();
-  for (let life = 0; life < LIVES; life += 1) {
-    await playTwoYears(draw, counts);
-    await pool.query('truncate reminders');
-  }
   // The rules mean little for a step that never came to pass.
   const wanted =
     'make, claimed none, claimed day, claimed month, claimed year, missed more than once, removed, done, snooze, pause, resume, change, delete, clock set back, down for months, sent, not_delivered, tried again, late, in time, left unsent by a stop';
-  for (const what of wanted.split(', ')) expect(counts.get(what), what).toBeGreaterThan(10);
+  const tooSeldom = () => wanted.split(', ').filter((what) => (counts.get(what) ?? 0) <= 10);
+  // How often a step comes is drawn too, so a seldom one gets more years.
+  for (let life = 0; life < LIVES || (tooSeldom().length > 0 && life < MOST_LIVES); life += 1) {
+    await playTwoYears(draw, counts);
+    await pool.query('truncate reminders');
+  }
+  expect(tooSeldom()).toEqual([]);
 });
