@@ -236,6 +236,9 @@ databaseTest('last day at its edges', async () => {
 
 databaseTest('a loop has a run by its last day', async () => {
   const late = wrongField('It would not run before its last day is over.');
+  const lateForKept = wrongField(
+    'It would not run again before its last day is over. To end it now, delete it.',
+  );
   const dailyAt = (timeOfDay: string): LoopWhen => ({ ...daily, timeOfDay });
   const weekly: LoopWhen = { ...daily, repeat: 'week', weekDays: [4] };
   const wish = { ...diskSpace, lastDay: '2027-01-01' };
@@ -247,10 +250,10 @@ databaseTest('a loop has a run by its last day', async () => {
 
   // A new when, or an earlier last day under the when it has.
   const edit = { ...wish, version: kept.version, when: dailyAt('10:20') };
-  expect(await loops.change(kept.id, edit)).toEqual(late);
+  expect(await loops.change(kept.id, edit)).toEqual(lateForKept);
   const coming = await make({ ...wish, when: daily, lastDay: '2027-01-02' });
   const shorter = { ...wish, version: coming.version, when: daily };
-  expect(await loops.change(coming.id, shorter)).toEqual(late);
+  expect(await loops.change(coming.id, shorter)).toEqual(lateForKept);
 
   // After its last run it can still get another name.
   await pool.query('update loops set next_run_at = $2 where id = $1', [
@@ -265,6 +268,16 @@ databaseTest('a loop has a run by its last day', async () => {
   expect(await loops.setAgain(kept.id, { ...wish, when: dailyAt('10:21') })).toMatchObject({
     deletedAt: null,
   });
+});
+
+databaseTest('the last day is a day of the zone', async () => {
+  // 03:00 of the 2nd in Kolkata, when it is still the 1st in UTC.
+  const wish = { ...diskSpace, when: { ...daily, timeOfDay: '03:00' } };
+  expect(await loops.make({ ...wish, lastDay: '2027-01-01' })).toMatchObject({
+    refused: 'wrong_field',
+  });
+  const { nextRunAt } = await make({ ...wish, lastDay: '2027-01-02' });
+  expect(nextRunAt).toEqual(new Date('2027-01-01T21:30:00Z'));
 });
 
 databaseTest('a wrong field is refused at a make, an edit and a set again', async () => {

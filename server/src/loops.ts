@@ -81,6 +81,10 @@ const NEVER_RUNS: LoopRefusal = {
   refused: 'wrong_field',
   sentence: 'It would not run before its last day is over.',
 };
+const NEVER_RUNS_AGAIN: LoopRefusal = {
+  refused: 'wrong_field',
+  sentence: 'It would not run again before its last day is over. To end it now, delete it.',
+};
 const TOO_MANY = notPossible(`There are ${LOOPS_LIMIT} loops already. Delete one first.`);
 const HAS_ENDED = notPossible('This loop has ended or was deleted. Set it again first.');
 const CHANGED_MEANWHILE: LoopRefusal = {
@@ -173,7 +177,7 @@ export function createLoops({
         // After its last run, a loop can still be changed in all but these two.
         const isAsBefore = keepsWhen && kept.lastDay === wish.lastDay;
         if (!isAsBefore && isAfterLastDay(nextRunAt, wish.lastDay, kept.timeZone)) {
-          return NEVER_RUNS;
+          return NEVER_RUNS_AGAIN;
         }
         return rewrite(client, id, wish, nextRunAt);
       });
