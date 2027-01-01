@@ -644,6 +644,21 @@ databaseTest('stop at each state', async () => {
   expect(await stopRun(await store.createChat())).toBe(false);
 });
 
+databaseTest('stop of an older reply leaves the one that runs', async () => {
+  const loopId = await addLoop();
+  const { chatId, commandId } = await startWaiting(loopId);
+  const { rows } = await pool.query(
+    "select id from messages where chat_id = $1 and role = 'assistant'",
+    [chatId],
+  );
+  turns.push(holding());
+  await decide(commandId, 'allow');
+  expect(await post(`/api/replies/${rows[0].id}/stop`)).toEqual(
+    refusal('This reply is not running'),
+  );
+  expect(await readRun(loopId)).toMatchObject({ state: 'running', stop_asked_at: null });
+});
+
 databaseTest('delete at each state', async () => {
   const runningLoopId = await addLoop();
   const running = await startHolding(runningLoopId, 'rm old.txt');
