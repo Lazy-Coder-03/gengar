@@ -11,6 +11,7 @@ import { useLoops } from './use-loops.ts';
 
 let api: ReturnType<typeof createLoopsApiFake>;
 let push: Push | undefined;
+let isReloading = false;
 const say = vi.fn();
 const takeBack = vi.fn();
 const noteForm = vi.fn();
@@ -23,6 +24,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   api = createLoopsApiFake();
   push = undefined;
+  isReloading = false;
   HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal(
     'ResizeObserver',
@@ -64,7 +66,7 @@ function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: 
       push={push}
       api={api}
       creditUsd={100}
-      isReloading={false}
+      isReloading={isReloading}
       hasLoginEnded={hasLoginEnded}
       visit={visit}
       noteForm={noteForm}
@@ -193,6 +195,37 @@ test('a failed read says so over the kept list, and Try again reads again', asyn
   expect(document.activeElement).toBe(region());
 });
 
+test('the focus of Try again goes to the page once the loops are there', async () => {
+  api.readLoops.mockResolvedValue(noConnection);
+  await show();
+  const tryAgain = button('Try again');
+  tryAgain.focus();
+  expect(document.activeElement).toBe(tryAgain);
+  api.readLoops.mockResolvedValue(loopsList([loopRow('1')]));
+  await press('Try again');
+  expect(tryAgain.isConnected).toBe(false);
+  expect(document.activeElement).toBe(region());
+});
+
+test('the focus of the last loop goes to New loop once that loop is gone', async () => {
+  await show([loopRow('1', { name: 'One' })]);
+  const row = screen.getByRole('link', { name: 'One' });
+  row.focus();
+  expect(document.activeElement).toBe(row);
+  api.readLoops.mockResolvedValue(loopsList([]));
+  await pass(60_000);
+  expect(row.isConnected).toBe(false);
+  expect(document.activeElement).toBe(button('New loop'));
+});
+
+test('while the page loads anew for a login, no failure is told', async () => {
+  isReloading = true;
+  api.readLoops.mockResolvedValue(noConnection);
+  await show();
+  expect(screen.queryByText('The loops did not load.')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 test('no device gets notifications, and the line says what that means for loops', async () => {
   push = {
     device: 'off',
@@ -256,6 +289,37 @@ test('Cancel brings the list back, with the focus on New loop', async () => {
   expect(document.activeElement).toBe(button('New loop'));
   expect(noteForm).toHaveBeenLastCalledWith(false);
   expect(formStep.leave).toHaveBeenCalledOnce();
+});
+
+test('the form opens at its top, and Cancel puts the list back where it stood', async () => {
+  await show([loopRow('1')]);
+  region().scrollTop = 240;
+  await press('New loop');
+  expect(region().scrollTop).toBe(0);
+  region().scrollTop = 90;
+  await pass(400);
+  await press('Cancel');
+  expect(region().scrollTop).toBe(240);
+});
+
+test('Cancel reads the list again only after a press that can have been saved', async () => {
+  await show([]);
+  await press('New loop');
+  await pass(400);
+  api.readLoops.mockClear();
+  await press('Cancel');
+  expect(api.readLoops).not.toHaveBeenCalled();
+
+  api.createLoop.mockResolvedValue(noConnection as never);
+  await pass(400);
+  await press('New loop');
+  await fillAndStart('Disk');
+  await pass(400);
+  api.readLoops.mockClear();
+  api.readLoops.mockResolvedValue(loopsList([loopRow('9', { name: 'Disk' })]));
+  await press('Cancel');
+  expect(api.readLoops).toHaveBeenCalledOnce();
+  expect(screen.getByRole('link', { name: 'Disk' })).toBeDefined();
 });
 
 test('the Back of the browser closes the form', async () => {
