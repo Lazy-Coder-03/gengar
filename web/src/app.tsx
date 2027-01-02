@@ -657,6 +657,14 @@ export function App(props: AppProps) {
     address.openReminders();
   }
 
+  /** From a line in the chat: all of them, or one. */
+  function openLoops(loopId?: string) {
+    hideNoticeOfLeftPage();
+    settleOnLeavingPage();
+    if (loopId === undefined) address.openLoops();
+    else address.openLoop(loopId);
+  }
+
   function openTappedReminder(tapped: string) {
     // What lies over the page gives the focus back as it closes, so it closes first.
     flushSync(() => {
@@ -1120,6 +1128,7 @@ export function App(props: AppProps) {
             explanations={stepExplaining}
             memories={memories}
             onOpenReminders={openReminders}
+            onOpenLoops={openLoops}
             onNewChat={startNewChat}
             onEditAgain={isLast && chat.canEditAgain ? editAgain : undefined}
           />

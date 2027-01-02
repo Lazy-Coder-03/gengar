@@ -398,3 +398,80 @@ for (const { width, textSize } of WIDTHS.slice(0, 2)) {
     expect(unclipped.every((shot, index) => without[index]?.equals(shot))).toBe(false);
   });
 }
+
+const LOOP = {
+  id: '7',
+  name: NAME,
+  part: 'coming_up',
+  state: 'coming_up',
+  pauseReason: null,
+  stateLine: 'Next run Wed 30 Sep 2026, 09:00',
+  pausedLine: null,
+  lastLine: 'No run yet',
+  costLine: '$0.00 of $5.00 this month',
+  waitingRunId: null,
+  runningRunId: null,
+  unreadRunId: null,
+  isLastLineUnread: false,
+  task: TASK,
+  when: { kind: 'times', timeOfDay: '09:00', repeat: 'week', weekDays: [1, 2, 3, 4, 5, 6, 7] },
+  model: 'haiku',
+  monthLimitUsd: 5,
+  lastDay: '2027-01-31',
+  version: 1,
+  madeBesideOtherText: false,
+  whenLine: WEEKLY,
+  monthLine: '$0.00 of $5.00',
+  totalLine: '$0.00',
+  lastDayLine: 'Sun 31 Jan 2027',
+  saidLast: null,
+};
+
+/** The test answers for the server: every loop is this one, and has not run yet. */
+async function answerLoops(page: Page) {
+  await page.route('**/api/loops/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = pathname.endsWith('/runs') ? { runs: [], hasMore: false } : { loop: LOOP };
+    return route.fulfill({ json });
+  });
+}
+
+test('Show loop keeps what is typed in the message box', async ({ page }) => {
+  await answerLoops(page);
+  await openChat(page, [step('10', 'make', MADE)]);
+  const field = page.getByRole('textbox', { name: 'Message' });
+  await field.fill('And the cellar?');
+  await page.evaluate(() => Reflect.set(window, 'isSamePage', true));
+  await page.getByRole('link', { name: 'Show loop' }).press('Enter');
+  await expect(page).toHaveURL('/loops/7');
+  const region = page.getByRole('group', { name: 'Loop' });
+  await expect(region.getByRole('heading', { level: 2 }).first()).toHaveText(NAME);
+  await expect(region).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(CHAT);
+  await expect(field).toHaveValue('And the cellar?');
+  expect(await page.evaluate(() => Reflect.get(window, 'isSamePage'))).toBe(true);
+});
+
+for (const way of ['Back', 'Back to chat']) {
+  test(`${way} leads to the link in the middle of a long chat`, async ({ page }) => {
+    await answerLoops(page);
+    await openChat(page, [step('10', 'make', MADE), step('12', 'change', CHANGED)], {
+      laterReplies: 12,
+    });
+    const link = page.getByRole('link', { name: 'Show loop' }).nth(1);
+    await expect(link).not.toBeInViewport();
+    await link.scrollIntoViewIfNeeded();
+    await link.click();
+    await expect(page).toHaveURL('/loops/8');
+    if (way === 'Back') await page.goBack();
+    else
+      await page
+        .getByRole('link', { name: way })
+        .or(page.getByRole('button', { name: way }))
+        .click();
+    await expect(page).toHaveURL(CHAT);
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport({ ratio: 1 });
+  });
+}
