@@ -337,8 +337,8 @@ test.each([
   expect(document.activeElement).toBe(screen.getByRole('link', { name: focused }));
 });
 
-test('a press on what has just moved does nothing', async () => {
-  await show([]);
+/** Each link and button stands where its turn in the page puts it. */
+async function withPlaces(check: () => Promise<void>) {
   Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
     configurable: true,
     value: function top(this: HTMLElement) {
@@ -347,6 +347,15 @@ test('a press on what has just moved does nothing', async () => {
     },
   });
   try {
+    await check();
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
+  }
+}
+
+test('a press on what has just moved does nothing', async () => {
+  await show([]);
+  await withPlaces(async () => {
     api.readLoops.mockResolvedValue(loopsList([loopRow('1'), loopRow('2')]));
     await pass(60_000);
     await press('Change');
@@ -354,7 +363,31 @@ test('a press on what has just moved does nothing', async () => {
     await pass(400);
     await press('Change');
     expect(screen.getByRole('form', { name: 'Limit for all loops' })).toBeDefined();
-  } finally {
-    Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
-  }
+  });
+});
+
+test('steady taps on a row that moved are held anew each time', async () => {
+  const one = loopRow('1', { name: 'One' });
+  const two = loopRow('2', { name: 'Two' });
+  await show([one, two]);
+  const tap = () => {
+    onOpenLoop.mockClear();
+    fireEvent.click(screen.getByRole('link', { name: 'Two' }));
+    return onOpenLoop.mock.calls.length;
+  };
+  await withPlaces(async () => {
+    // The places are noted before the read that moves the rows.
+    api.readLoops.mockResolvedValue(loopsList([one, two]));
+    await pass(60_000);
+    api.readLoops.mockResolvedValue(loopsList([two, one]));
+    await pass(60_000);
+    await pass(200);
+    expect(tap()).toBe(0);
+    await pass(190);
+    expect(tap()).toBe(0);
+    await pass(30);
+    expect(tap()).toBe(0);
+    await pass(400);
+    expect(tap()).toBe(1);
+  });
 });

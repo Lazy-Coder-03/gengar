@@ -403,7 +403,15 @@ test('the wheel over Dollars a month scrolls the page and changes no amount', as
   field('Dollars a month').focus();
   // A browser changes the number only while the field has the focus.
   fireEvent.wheel(field('Dollars a month'), { deltaY: 100 });
-  expect(document.activeElement).not.toBe(field('Dollars a month'));
+  // The form takes it, so that Escape still closes it.
+  expect(document.activeElement).toBe(screen.getByRole('form'));
+});
+
+test('the wheel over Dollars a month without the focus leaves the focus where it is', async () => {
+  await open();
+  field('Name').focus();
+  fireEvent.wheel(field('Dollars a month'), { deltaY: 100 });
+  expect(document.activeElement).toBe(field('Name'));
 });
 
 test.each(['Name', 'Task', 'Time'])('nothing is sent while %s is empty', async (name) => {

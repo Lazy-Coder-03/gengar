@@ -7,7 +7,7 @@ import { ignoreHeldEnter, LoadFailure } from './chat-list-rows.tsx';
 import { useDroppedFiles } from './dropped-files.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import { LoopForm } from './loop-form.tsx';
-import { LoopList } from './loop-list.tsx';
+import { type HoldRowPress, LoopList } from './loop-list.tsx';
 import type { Loop, LoopsApi } from './loops-types.ts';
 import type { StatusLineWords } from './one-memory.tsx';
 import { withCodes } from './shown-characters.ts';
@@ -56,6 +56,7 @@ export function LoopsPage(props: LoopsPageProps) {
   const regionRef = useRef<HTMLDivElement>(null);
   const newLoop = useNewLoop(regionRef, props);
   const refusePressTooSoon = useRestAfterMove(regionRef);
+  const holdRowPressRef = useRef<HoldRowPress>(null);
   // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
   // While the page loads anew for a login, no failure is told.
@@ -94,7 +95,10 @@ export function LoopsPage(props: LoopsPageProps) {
 
   function refusePressAfterMove(event: MouseEvent) {
     // The form itself holds its buttons back, and knows what moves them.
-    if (!newLoop.isOpen) refusePressTooSoon(event);
+    if (newLoop.isOpen) return;
+    // The list first, so that a row that moved starts its time anew at a press.
+    if ((event.target as Element).closest('.loop-list')) holdRowPressRef.current?.(event);
+    if (!event.isPropagationStopped()) refusePressTooSoon(event);
   }
 
   function newButton(className: string) {
@@ -165,7 +169,7 @@ export function LoopsPage(props: LoopsPageProps) {
         {list && list.loops.length > 0 && (
           <>
             <p className="all-memories-muted">{list.zoneLine}</p>
-            <LoopList loops={list.loops} onOpen={openLoop} />
+            <LoopList loops={list.loops} onOpen={openLoop} holdRef={holdRowPressRef} />
           </>
         )}
         {list && (
