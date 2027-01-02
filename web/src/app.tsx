@@ -42,6 +42,7 @@ import { useLinkOutOfChat } from './link-out-of-chat.ts';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { HoldsTypedText, loginEndedWords } from './login-ended-line.tsx';
+import { LoopsPage, useLoopsVisit } from './loops-page.tsx';
 import type { LoopsApi } from './loops-types.ts';
 import { Marker } from './marker.tsx';
 import type { MeetingApi } from './meeting-types.ts';
@@ -110,6 +111,7 @@ import { bringIntoView, UNCOVERED } from './use-counted-press.ts';
 import { useCredit } from './use-credit.ts';
 import { useFirstMeeting } from './use-first-meeting.ts';
 import { useLateBackup } from './use-late-backup.ts';
+import { useLoops } from './use-loops.ts';
 import { forgetLeftOut, useMeeting } from './use-meeting.ts';
 import { useReminders } from './use-reminders.ts';
 import { useSteady } from './use-steady.ts';
@@ -261,11 +263,12 @@ export function App(props: AppProps) {
   const [openSheet, setOpenSheet] = useState<OpenSheet>();
   const [memoriesVisits] = useState(createVisits);
   const holdsTypedText = () => memoriesVisits.keptTexts.size > 0;
-  // Of a reminder or of a loop.
-  const isFormOpen = useRef(false);
+  // Of reminders, loops and settings. Two of them can be open at once.
+  const openForms = useRef(0);
   const noteForm = useCallback((isOpen: boolean) => {
-    isFormOpen.current = isOpen;
+    openForms.current += isOpen ? 1 : -1;
   }, []);
+  const isFormOpen = () => openForms.current > 0;
   const login = useEndedLogin(holdsTypedText, isFormOpen, () => {
     setAskedChange(undefined);
     setAskedAct(undefined);
@@ -279,9 +282,10 @@ export function App(props: AppProps) {
   const { loopId, runId } = address.loops ?? {};
   const isAtRun = loopId !== undefined && runId !== undefined;
   const isAtLoop = loopId !== undefined && runId === undefined;
+  const isAtLoops = address.loops !== undefined && loopId === undefined;
   // The chat is still open behind each of them, but nothing of it shows or is heard.
   const isChatBehind =
-    memoriesPlace !== undefined || remindersPlace !== undefined || isAtLoop || isAtRun;
+    memoriesPlace !== undefined || remindersPlace !== undefined || address.loops !== undefined;
   const shownChatId = isChatBehind ? undefined : chatId;
   const chatApi = useMemo(() => forgetsWhatIsUndone(api, memoriesVisits), [api, memoriesVisits]);
   // Once the page is looked at again, the login can have come back in another tab.
@@ -342,6 +346,8 @@ export function App(props: AppProps) {
   const reminders = useReminders(remindersApi, remindersPlace, login.handleEnded);
   const run = useRun(loopsApi, address.loops, login.handleEnded);
   const loopVisit = useLoopVisit(loopId, runId);
+  const loops = useLoops(loopsApi, address.loops, login.handleEnded);
+  const loopsVisit = useLoopsVisit(address.loops !== undefined);
   const push = usePush(pushApi, remindersPlace, login.handleEnded);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
@@ -410,6 +416,7 @@ export function App(props: AppProps) {
       isChatBehind,
       // A step from the memories to the reminders, a loop or a run leads to another place too.
       remindersPlace !== undefined,
+      isAtLoops,
       loopId,
       runId,
       listView,
@@ -696,6 +703,14 @@ export function App(props: AppProps) {
     returnShowsRing.current = isRingInPane();
     settleOnLeavingPage();
     address.openLoop(id);
+  }
+
+  /** The new loop's page stands at the step of its form, so that Back leads to the list. */
+  function openNewLoop(id: string) {
+    // Back then leads to no row of a loop that was opened before this one.
+    loopsVisit.current = undefined;
+    settleOnLeavingPage();
+    address.openTapped(`/loops/${id}`);
   }
 
   function openMemory(memoryId: string, options?: { replacesStep: boolean }) {
@@ -1311,7 +1326,9 @@ export function App(props: AppProps) {
         ),
       }
     : undefined;
-  const loopPage = isAtLoop ? { name: 'Loop', heading: 'Reminders and loops' } : undefined;
+  let loopPage: { name: string; heading: string } | undefined;
+  if (isAtLoop) loopPage = { name: 'Loop', heading: 'Reminders and loops' };
+  if (isAtLoops) loopPage = { name: 'Loops', heading: 'Reminders and loops' };
 
   return (
     <>
@@ -1410,7 +1427,7 @@ export function App(props: AppProps) {
             />
           </HoldsTypedText>
         ) : remindersPlace ? (
-          <HoldsTypedText value={() => holdsTypedText() || isFormOpen.current}>
+          <HoldsTypedText value={() => holdsTypedText() || isFormOpen()}>
             <RemindersPage
               place={remindersPlace}
               api={remindersApi}
@@ -1427,6 +1444,27 @@ export function App(props: AppProps) {
               takeBack={statusLine.takeBack}
               noteForm={noteForm}
               formStep={address.formStep}
+            />
+          </HoldsTypedText>
+        ) : isAtLoops ? (
+          <HoldsTypedText value={() => holdsTypedText() || isFormOpen()}>
+            <LoopsPage
+              list={loops.list}
+              problem={loops.problem}
+              onRetry={loops.retry}
+              readAgain={loops.readAgain}
+              api={loopsApi}
+              creditUsd={credit.credit?.sizeUsd}
+              isReloading={login.isReloading}
+              hasLoginEnded={login.notice !== undefined}
+              visit={loopsVisit}
+              noteForm={noteForm}
+              formStep={address.formStep}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
+              onLoginEnded={login.handleEnded}
+              onOpenLoop={(id) => address.openLoop(id)}
+              onOpenNewLoop={openNewLoop}
             />
           </HoldsTypedText>
         ) : isAtLoop ? (
@@ -1835,7 +1873,7 @@ function forgetsWhatIsUndone(api: Api, visits: Visits): Api {
  */
 function useEndedLogin(
   holdsTypedText: () => boolean,
-  isFormOpen: RefObject<boolean>, // which says itself what a new login would drop
+  isFormOpen: () => boolean, // which says itself what a new login would drop
   onEnded: () => void,
 ) {
   const [state, setState] = useState<'unknown' | 'reloading' | 'ended'>('unknown');
@@ -1845,7 +1883,7 @@ function useEndedLogin(
   function handleEnded() {
     if (isReloading.current) return;
     onEnded();
-    const isTextAtRisk = holdsTypedText() || isFormOpen.current;
+    const isTextAtRisk = holdsTypedText() || isFormOpen();
     isReloading.current = !isTextAtRisk && reloadOnceForLogin();
     setState(isReloading.current ? 'reloading' : 'ended');
   }
