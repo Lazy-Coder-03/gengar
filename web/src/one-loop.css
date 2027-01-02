@@ -151,9 +151,12 @@
 }
 
 /* The text's own box clips it, so that marks stacked on a letter cover neither the warning nor the
-   lines around it. */
+   lines around it. The line at its left side sets it off as a quotation, since its own lines could
+   read as words of the page. */
 .one-loop-task > .memory-text {
   display: block;
+  padding-left: var(--space-12);
+  border-left: 1px solid var(--color-line);
   white-space: pre-wrap;
 }
 

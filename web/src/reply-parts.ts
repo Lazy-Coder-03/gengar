@@ -1,4 +1,5 @@
 import { cardKind } from './command-card-state.ts';
+import { type LoopOfStep, loopOfStep } from './loop-line-answer.ts';
 import { type ReminderOfStep, reminderOfStep } from './reminder-line-answer.ts';
 import { type StepLine, stepLines } from './step-lines.ts';
 import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
@@ -19,11 +20,12 @@ export type ReplyPart =
       stepId: string | undefined;
       save: MemorySave | undefined;
     }
-  | { kind: 'reminder'; key: string; reminder: ReminderOfStep };
+  | { kind: 'reminder'; key: string; reminder: ReminderOfStep }
+  | { kind: 'loop'; key: string; loop: LoopOfStep };
 
 type MemoryPart = Extract<ReplyPart, { kind: 'memory' }>;
 /** What stands for a step that is in no line of steps. */
-type OwnLine = Extract<ReplyPart, { kind: 'memory' | 'reminder' }>;
+type OwnLine = Extract<ReplyPart, { kind: 'memory' | 'reminder' | 'loop' }>;
 
 export type ReadMemories = {
   // Of the whole chat, oldest first.
@@ -79,8 +81,8 @@ type PartsInput = {
 
 /**
  * Cuts a reply where its steps began. A step has a line there, or the card of the command it asked
- * for, or the marker of a compaction, or the memory it saved, or the reminder it set, changed or
- * deleted. Text that only grows changes the last text alone.
+ * for, or the marker of a compaction, or the memory it saved, or the reminder or the loop it set,
+ * changed or deleted. Text that only grows changes the last text alone.
  */
 export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[] {
   const { text, toolCalls, commands } = message;
@@ -184,7 +186,7 @@ export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[
 /**
  * The lines of the steps directly under each step, by the id of that step, and each of its runs
  * apart. A step with a card has none here, since a card never stands in something that closes, and
- * neither does a memory or a reminder.
+ * neither does a memory, a reminder or a loop.
  */
 export function linesUnderSteps(message: ShownMessage, input: PartsInput) {
   const askingStepIds = stepsWithCard(message.commands);
@@ -238,8 +240,8 @@ function placedCards(toolCalls: ToolCall[], commands: Command[]) {
 }
 
 /**
- * The memories and the reminders of a reply by the outermost step they stand after and then by their
- * own, the memories at its end, and the steps they stand for.
+ * The memories, the reminders and the loops of a reply by the outermost step they stand after and
+ * then by their own, the memories at its end, and the steps they stand for.
  */
 function placedOwnLines({ id: replyId, toolCalls }: ShownMessage, { memories }: PartsInput) {
   const ownLinesAfterStep = new Map<string, Map<string, OwnLine>>();
@@ -258,7 +260,8 @@ function placedOwnLines({ id: replyId, toolCalls }: ShownMessage, { memories }: 
   }
 
   for (const step of toolCalls) {
-    const ownLine = memoryLine(step, saveOfStep.get(step.id), memories) ?? reminderLine(step);
+    const ownLine =
+      memoryLine(step, saveOfStep.get(step.id), memories) ?? reminderLine(step) ?? loopLine(step);
     if (!ownLine) continue;
     ownLineStepIds.add(step.id);
     const place = outermostStep(toolCalls, step.id) ?? step;
@@ -284,6 +287,11 @@ function memoryLine(
 function reminderLine(step: ToolCall): OwnLine | undefined {
   const reminder = reminderOfStep(step);
   return reminder && { kind: 'reminder', key: `reminder-${step.id}`, reminder };
+}
+
+function loopLine(step: ToolCall): OwnLine | undefined {
+  const loop = loopOfStep(step);
+  return loop && { kind: 'loop', key: `loop-${step.id}`, loop };
 }
 
 /** Finds a step in any message, since the step that uses a command is in a later reply. */

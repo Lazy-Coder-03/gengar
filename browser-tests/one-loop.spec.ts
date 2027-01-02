@@ -115,6 +115,16 @@ function faults(page: Page) {
   });
 }
 
+/** How far its leftmost row begins from the edge that the words of the page begin at. */
+function startOfTask(task: Locator) {
+  return task.evaluate((box) => {
+    const range = document.createRange();
+    range.selectNodeContents(box.querySelector('.memory-text') ?? box);
+    const rows = Array.from(range.getClientRects()).filter(({ width }) => width > 0);
+    return Math.min(...rows.map(({ left }) => left)) - box.getBoundingClientRect().left;
+  });
+}
+
 const WIDTHS = [
   { width: 390, height: 844, textSize: '100%' },
   { width: 1280, height: 800, textSize: '100%' },
@@ -147,12 +157,15 @@ for (const { width, height, textSize } of WIDTHS) {
       Number.parseFloat(getComputedStyle(one).lineHeight),
     );
     expect((await boxOf(task)).height).toBeCloseTo(6 * lineHeight, 0);
+    // Behind a line of its own, so that none of it reads as the words of the page.
+    expect(await startOfTask(task)).toBeCloseTo(13, 0);
     const showAll = region(page).getByRole('button', { name: 'Show all of it' });
     await waitForPause(page);
     await showAll.click();
     await expect(showAll).toHaveCount(0);
     await expect(task).toBeFocused();
     expect((await boxOf(task)).height).toBeGreaterThan(7 * lineHeight);
+    expect(await startOfTask(task)).toBeCloseTo(13, 0);
     expect(await faults(page)).toEqual([]);
 
     // The run that waits is amber, with the mark.

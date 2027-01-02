@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'vitest';
+import { loopOfStep } from './loop-line-answer.ts';
+import { loopStep, madeAnswer } from './loop-line-test-answers.ts';
 import {
   changedAnswer,
   deletedAnswer,
@@ -67,7 +69,8 @@ const NONE = { allowedStepIds: new Set<string>(), runEnds: new Set<string>() };
 
 /**
  * The parts in short: a text as it is, a card as [its command], lines as <their steps>, a marker as
- * -its step-, a memory as {its save}, or as {} while that is not read, a reminder as !its step!.
+ * -its step-, a memory as {its save}, or as {} while that is not read, a reminder or a loop as
+ * !its step!.
  */
 function shown(message: ShownMessage, input: Partial<PartsInput> = {}): string[] {
   return replyParts(message, { ...NONE, ...input }).map((part) => {
@@ -75,7 +78,7 @@ function shown(message: ShownMessage, input: Partial<PartsInput> = {}): string[]
     if (part.kind === 'command') return `[${part.command.id}]`;
     if (part.kind === 'marker') return `-${part.step.id}-`;
     if (part.kind === 'memory') return `{${part.save?.id ?? ''}}`;
-    if (part.kind === 'reminder') return `!${part.key}!`;
+    if (part.kind === 'reminder' || part.kind === 'loop') return `!${part.key}!`;
     const lines = part.lines.map(({ as, steps }) => {
       const ids = steps.map(({ id }) => id).join('+');
       return as === 'kind' ? ids : `${as} ${ids}`;
@@ -733,6 +736,50 @@ describe('the line of a reminder', () => {
     const input = { ...NONE, ...memories([save('31', '6')]) };
     expect(shown(message, input)).toEqual(['a', '<4>', '!reminder-5!', '{31}', 'b']);
     const runs = linesUnderSteps(message, input).get('4') ?? [];
+    expect(runs.flat().flatMap((line) => line.steps.map(({ id }) => id))).toEqual(['7']);
+  });
+});
+
+describe('the line of a loop', () => {
+  test('it has what the tool stored, at the place of its step', () => {
+    const message = reply('ab', [loopStep('make', madeAnswer)]);
+    expect(shown(message)).toEqual(['a', '!loop-5!', 'b']);
+    const loop = loopOfStep(loopStep('make', madeAnswer));
+    expect(replyParts(message, NONE)[1]).toEqual({ kind: 'loop', key: 'loop-5', loop });
+  });
+
+  test('an answer that cannot be read has a line, and a failed step has that of any step', () => {
+    const [, part] = replyParts(reply('ab', [loopStep('change', {})]), NONE);
+    expect(part).toEqual({ kind: 'loop', key: 'loop-5', loop: 'cut off' });
+    const failed = loopStep('change', {}, { status: 'failed', result: 'Not changed.' });
+    expect(shown(reply('ab', [failed]))).toEqual(['a', '<5>', 'b']);
+  });
+
+  test('it ends the run of step lines and is never folded', () => {
+    const names = ['Bash', 'Read', 'Bash', 'Read'];
+    const before = names.map((name, index) => ({ ...step(`${index + 10}`, 1), name }));
+    const after = names.map((name, index) => ({ ...step(`${index + 20}`, 1), name }));
+    const loops = ['5', '6', '7', '8'].map((id) => loopStep('make', madeAnswer, { id }));
+    expect(shown(reply('ab', [...before, ...loops, ...after]))).toEqual([
+      'a',
+      '<run 10+11+12+13>',
+      '!loop-5!',
+      '!loop-6!',
+      '!loop-7!',
+      '!loop-8!',
+      '<run 20+21+22+23>',
+      'b',
+    ]);
+  });
+
+  test('under a subagent it stands after the line of the outermost step, not in its steps', () => {
+    const message = reply('ab', [
+      { ...step('4', 1), name: 'Agent' },
+      loopStep('make', madeAnswer, { parentToolCallId: '4' }),
+      step('7', 1, '4'),
+    ]);
+    expect(shown(message)).toEqual(['a', '<4>', '!loop-5!', 'b']);
+    const runs = linesUnderSteps(message, NONE).get('4') ?? [];
     expect(runs.flat().flatMap((line) => line.steps.map(({ id }) => id))).toEqual(['7']);
   });
 });

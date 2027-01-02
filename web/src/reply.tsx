@@ -4,6 +4,7 @@ import { useAlwaysAllowStep } from './always-allow-step-state.ts';
 import { CommandCard } from './command-card.tsx';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { DecidedCommand } from './decided-command.tsx';
+import { LoopLine } from './loop-line.tsx';
 import { Marker } from './marker.tsx';
 import { isUnderWay } from './memory-saves.ts';
 import { ReplyStatus } from './messages.tsx';
@@ -67,6 +68,8 @@ type ReplyProps = {
   };
   // Opens one reminder within the page, or all of them. Without it their links load the page anew.
   onOpenReminders?(reminderId?: string): void;
+  // The same with loops.
+  onOpenLoops?(loopId?: string): void;
   onNewChat(): void;
   // For a failed reply whose message can be put in the box again.
   onEditAgain?(): void;
@@ -181,6 +184,9 @@ export function Reply(props: ReplyProps) {
           return (
             <ReminderLine key={part.key} reminder={part.reminder} onOpen={props.onOpenReminders} />
           );
+        }
+        if (part.kind === 'loop') {
+          return <LoopLine key={part.key} loop={part.loop} onOpen={props.onOpenLoops} />;
         }
         const isPlain = plainKeys.has(part.key);
         // Text that something follows is whole at once, so no word comes above a card or a line.
