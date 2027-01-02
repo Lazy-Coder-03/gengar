@@ -7,7 +7,7 @@ const NAME = `${'Disk of the server in the cellar '.repeat(2)}and W\u202Eover`;
 const TASK = `Look at every disk.\n${'Name each folder that grew since the last run. '.repeat(20)}`;
 const DELETE_SENTENCE =
   'Its runs and what they said are deleted with it, for good after 7 days. What it cost stays counted.';
-const GONE = 'Gone with its runs on Fri 8 Jan 2027, 10:20';
+const GONE = 'Deleted. Gone with its runs on Fri 8 Jan 2027, 10:20';
 
 const comingUp = {
   id: '3',
@@ -223,6 +223,102 @@ test('offers by state', async ({ page }) => {
   }
 });
 
+for (const { width, height, textSize } of [
+  { width: 390, height: 664, textSize: '100%' },
+  ...WIDTHS,
+]) {
+  const at = `${width} by ${height} px, ${textSize}`;
+  test(`what a press did stands in sight under it, and the last run at the top, ${at}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const server = await answerLoop(page, comingUp);
+    const resultLine = `Failed. The reply broke off. ${'The disk could not be read. '.repeat(4)}`;
+    const failed = { ...runRows(900, 1)[0], result: 'failed', resultLine };
+    server.runs = { runs: [failed, ...runRows(899, 1)], hasMore: false };
+    await page.goto(LOOP);
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    await expect(region(page).getByText(resultLine.trim()).first()).toBeVisible();
+    expect(await faults(page)).toEqual([]);
+    const read = await boxOf(region(page).getByRole('button', { name: 'Read the run' }));
+    expect(read.height).toBeGreaterThanOrEqual(44);
+
+    const press = region(page).locator('.one-loop-buttons button').last();
+    await press.evaluate((one) => one.scrollIntoView({ block: 'end' }));
+    await waitForPause(page);
+    // With the button at the lower edge, the words come into view as well.
+    await press.click();
+    const done = region(page).locator('.one-loop-done');
+    await expect(done).toHaveText('Paused.');
+    await expect(done).toBeInViewport({ ratio: 1 });
+    await expect(done).toHaveCSS('color', 'rgb(179, 168, 198)');
+    await waitForPause(page);
+    await press.click();
+    await expect(done).toHaveText('Resumed.');
+    expect(await faults(page)).toEqual([]);
+  });
+}
+
+const REFUSED = { status: 400, json: { error: 'No.' } };
+for (const { width, height, textSize } of [
+  { width: 390, height: 664, textSize: '100%' },
+  ...WIDTHS,
+]) {
+  const at = `${width} by ${height} px, ${textSize}`;
+  test(`what a press that failed came to stands in sight under it, ${at}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const server = await answerLoop(page, running);
+    server.runs = { runs: runRows(900, 30), hasMore: false };
+    await page.goto(LOOP);
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    await expect(region(page).getByRole('link')).toHaveCount(30);
+    for (const [name, path, lost, refused] of [
+      [
+        /^Stop/,
+        '**/api/loops/3/runs/900/stop',
+        'Whether it was stopped is not known. Press Stop again.',
+        'Not stopped. Press Stop to try again.',
+      ],
+      [
+        'Pause',
+        '**/api/loops/3/pause',
+        'Whether it was saved is not known. Press Pause again.',
+        'Not saved. Press Pause to try again.',
+      ],
+      [
+        'Delete',
+        '**/api/loops/3',
+        'Whether it was saved is not known. Press Delete again.',
+        'Not saved. Press Delete to try again.',
+      ],
+    ] as const) {
+      const press = region(page).getByRole('button', { name });
+      for (const [sentence, isLost] of [
+        [lost, true],
+        [refused, false],
+      ] as const) {
+        await page.route(path, (route) => {
+          if (route.request().method() === 'GET') return route.fallback();
+          return isLost ? route.abort() : route.fulfill(REFUSED);
+        });
+        await press.evaluate((one) => one.scrollIntoView({ block: 'end' }));
+        await waitForPause(page);
+        await press.click();
+        const told = region(page).getByRole('alert');
+        await expect(told).toHaveText(sentence);
+        await expect(told).toBeInViewport({ ratio: 1 });
+        await expect(press).toBeInViewport();
+        await page.unroute(path);
+      }
+    }
+    expect(await faults(page)).toEqual([]);
+  });
+}
+
 test('stop', async ({ page }) => {
   const server = await answerLoop(page, running);
   await page.goto(LOOP);
@@ -300,7 +396,8 @@ test('a second tap after Delete presses nothing', async ({ page }) => {
     scroller.scrollTop += by;
   }, y - aim.y);
   await waitForPause(page);
-  const place = { x: (await boxOf(remove)).x + 20, y: aim.y + aim.height / 2 };
+  // The state line of a deleted loop can have a line more, so a point low in the button.
+  const place = { x: (await boxOf(remove)).x + 20, y: aim.y + aim.height - 10 };
   // The second tap comes in the frame in which the page shows the loop as deleted.
   await region(page).evaluate(
     (scroller, { gone, x, y }) => {

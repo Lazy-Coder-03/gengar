@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { LoopsPlace } from './chat-address.ts';
 import { createLoopsApiFake, loop, runRow } from './loops-api-fake.ts';
 import type { Loop, RunsList } from './loops-types.ts';
 import { loginEnded, noConnection } from './memories-api-fake.ts';
@@ -15,10 +16,13 @@ const say = vi.fn();
 const takeBack = vi.fn();
 const onOpenRun = vi.fn();
 const onOpenLoops = vi.fn();
+const place: LoopsPlace = { loopId: '3' };
 const visit: { current: LoopVisit | undefined } = { current: undefined };
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // jsdom has none.
+  Element.prototype.scrollIntoView = vi.fn();
   isHidden = false;
   visit.current = undefined;
   api = createLoopsApiFake();
@@ -71,6 +75,8 @@ function page({ loopId = '3', hasLoginEnded = false, isReloading = false }: Prop
         // As the app does it: another loop gets a page of its own.
         key={loopId}
         loopId={loopId}
+        place={place}
+        isInSight={true}
         api={api}
         isReloading={isReloading}
         hasLoginEnded={hasLoginEnded}
@@ -279,6 +285,10 @@ test('a loop that is due is read every 5 seconds until its run shows, for a minu
   api.readLoop.mockResolvedValue(ok(loop('3', { state: 'running', runningRunId: '9' })));
   await later(60_000);
   expect(await readsIn(20_000)).toBe(4);
+  // The next time that it is due has a minute of its own.
+  api.readLoop.mockResolvedValue(ok(loop('3', { state: 'due' })));
+  await later(5_000);
+  expect(await readsIn(50_000)).toBe(10);
 });
 
 test('a loop that is due is not read while the page is hidden', async () => {
@@ -655,7 +665,7 @@ test('saving: a read that began before the press does not bring the old loop bac
   expect(button('Resume')).toBeDefined();
 });
 
-test('not saved', async () => {
+test('an answer that was lost: not known, and read again a few seconds later', async () => {
   api.pauseLoop.mockResolvedValue(noConnection);
   api.deleteLoop.mockResolvedValue({
     ok: false,
@@ -665,17 +675,153 @@ test('not saved', async () => {
   api.readLoop.mockClear();
 
   await press('Pause');
-  expect(screen.getByRole('alert').textContent).toBe('Not saved. Press Pause to try again.');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Whether it was saved is not known. Press Pause again.',
+  );
   expect(screen.getByRole('alert').querySelector('svg')).not.toBeNull();
   expect(button('Pause').getAttribute('aria-disabled')).toBe('false');
-  // Without a connection a read would fail as well.
+  // Without a connection a read would fail as well, and soon after it can be back.
+  await later(2_999);
   expect(api.readLoop).not.toHaveBeenCalled();
-
-  await later(400);
-  await press('Delete');
-  expect(screen.getByRole('alert').textContent).toBe('Not saved. Press Delete to try again.');
+  await later(1);
   expect(api.readLoop).toHaveBeenCalledTimes(1);
+  await later(10_000);
+  expect(api.readLoop).toHaveBeenCalledTimes(1);
+
+  await press('Delete');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Whether it was saved is not known. Press Delete again.',
+  );
+  // At once, and once more for what the server had not ended by then.
+  expect(api.readLoop).toHaveBeenCalledTimes(2);
+  await later(3_000);
+  expect(api.readLoop).toHaveBeenCalledTimes(3);
 });
+
+test('what a failed press came to is brought into view once for each press', async () => {
+  const shown = () =>
+    vi
+      .mocked(Element.prototype.scrollIntoView)
+      .mock.contexts.filter((one) => (one as Element).matches('.one-loop-failure')).length;
+  api.pauseLoop.mockResolvedValue(noConnection);
+  await open();
+  await press('Pause');
+  expect(shown()).toBe(1);
+  // A later read draws the page again, and the owner can have scrolled on.
+  await later(65_000);
+  expect(screen.getByRole('alert')).toBeDefined();
+  expect(shown()).toBe(1);
+
+  const answer = held<Loop>();
+  api.pauseLoop.mockReturnValue(answer.answer);
+  await press('Pause');
+  expect(shown()).toBe(1);
+  await answer.give(noConnection);
+  expect(shown()).toBe(2);
+});
+
+test('a refused press is not saved', async () => {
+  const refused: Answer<never> = {
+    ok: false,
+    failure: { kind: 'refused', status: 400, sentence: 'No.', body: {} },
+  };
+  api.pauseLoop.mockResolvedValue(refused);
+  await open();
+  await press('Pause');
+  expect(screen.getByRole('alert').textContent).toBe('Not saved. Press Pause to try again.');
+  // It is known, so the one read at once is enough.
+  api.readLoop.mockClear();
+  await later(10_000);
+  expect(api.readLoop).not.toHaveBeenCalled();
+});
+
+test('the read after a lost answer comes with no other press and at no other page', async () => {
+  api.pauseLoop.mockResolvedValue(noConnection);
+  const view = await open();
+  await press('Pause');
+  view.unmount();
+  api.readLoop.mockClear();
+  await later(10_000);
+  expect(api.readLoop).not.toHaveBeenCalled();
+});
+
+test('what Pause and Resume did stands under them until the next press or state', async () => {
+  const under = () => document.querySelector('.one-loop-done')?.textContent;
+  api.readLoop.mockResolvedValue(ok(loop('3', running)));
+  await open();
+  const pausedLater = { ...running, pauseReason: 'owner' } as const;
+  api.pauseLoop.mockResolvedValue(ok(loop('3', pausedLater)));
+  api.readLoop.mockResolvedValue(ok(loop('3', pausedLater)));
+  await press('Pause');
+  expect(under()).toBe('Paused. The run under way goes on.');
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1)).toBe(
+    document.querySelector('.one-loop-done'),
+  );
+  await later(5_000);
+  expect(under()).toBe('Paused. The run under way goes on.');
+  // The run has ended.
+  api.readLoop.mockResolvedValue(ok(loop('3', paused)));
+  await later(5_000);
+  expect(under()).toBeUndefined();
+
+  api.resumeLoop.mockResolvedValue(ok(loop('3')));
+  api.readLoop.mockResolvedValue(ok(loop('3')));
+  await press('Resume');
+  expect(under()).toBe('Resumed.');
+  await later(400);
+  api.pauseLoop.mockReturnValue(held<Loop>().answer);
+  await press('Pause');
+  expect(under()).toBeUndefined();
+});
+
+/** A run that the page names over the facts, with its button. */
+function lastRun() {
+  const heading = screen.queryByRole('heading', { name: 'Last run' });
+  const words = [heading?.nextElementSibling, heading?.nextElementSibling?.nextElementSibling];
+  return heading && words.map((one) => one?.textContent);
+}
+
+test.each([
+  ['no_result', 'Ended without a result. Read the run.'],
+  ['failed', 'Failed. The reply broke off.'],
+  ['limit', 'Cut off at the limit of $5.00'],
+  ['server_stopped', 'Cut off when the server stopped'],
+  ['denied', 'Ended after you denied a command'],
+  ['stopped', 'Stopped by you'],
+] as const)(
+  'the newest run that ended is named over an older one that said words: %s',
+  async (result, resultLine) => {
+    const saidLast = { runId: '7', timeLine: 'Run 7', words: 'The disk is full.' };
+    api.readLoop.mockResolvedValue(ok(loop('3', { saidLast })));
+    const newest = runRow('9', { timeLine: 'Fri 1 Jan 2027, 10:00', result, resultLine });
+    const open9 = {
+      ...runRow('10'),
+      state: 'running',
+      result: null,
+      resultLine: 'Running',
+    } as const;
+    api.readRuns.mockResolvedValue(ok({ runs: [open9, newest, runRow('7')], hasMore: false }));
+    await open();
+    expect(lastRun()).toEqual(['Fri 1 Jan 2027, 10:00', resultLine]);
+    const said = screen.getByRole('heading', { name: 'What it said last' });
+    expect(screen.getByRole('heading', { name: 'Last run' }).compareDocumentPosition(said)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    await press('Read the run');
+    expect(onOpenRun).toHaveBeenCalledExactlyOnceWith('9');
+  },
+);
+
+test.each(['said', 'nothing'] as const)(
+  'a newest run that %s needs no place of its own',
+  async (result) => {
+    api.readRuns.mockResolvedValue(
+      ok({ runs: [runRow('9', { result }), runRow('7', { result: 'failed' })], hasMore: false }),
+    );
+    await open();
+    expect(lastRun()).toBeNull();
+  },
+);
 
 test('not saved: the words go with the button that they name', async () => {
   api.pauseLoop.mockResolvedValue(noConnection);
@@ -701,24 +847,28 @@ test('not saved: words that are out of date keep their room while the next press
   api.readLoop.mockResolvedValue(ok(loop('3', paused)));
   await later(60_000);
   expect(button('Resume')).toBeDefined();
-  expect(screen.getByText('Not saved. Press Pause to try again.').parentElement).toMatchObject({
+  expect(
+    screen.getByText('Whether it was saved is not known. Press Pause again.').parentElement,
+  ).toMatchObject({
     dataset: { waiting: 'true' },
   });
 
   await remove.give(ok(loop('3', paused)));
-  expect(screen.queryByText(/Not saved/)).toBeNull();
+  expect(screen.queryByText(/not known/)).toBeNull();
 });
 
 test('not saved: words that are still true stay after the next read', async () => {
   await open();
   await press('Pause');
   await later(60_000);
-  expect(screen.getByRole('alert').textContent).toBe('Not saved. Press Pause to try again.');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Whether it was saved is not known. Press Pause again.',
+  );
 
   // Once the loop offers Pause no more, they go.
   api.readLoop.mockResolvedValue(ok(loop('3', paused)));
   await later(60_000);
-  expect(screen.queryByText(/Not saved/)).toBeNull();
+  expect(screen.queryByText(/not known/)).toBeNull();
 });
 
 test('not saved: after the login has ended nothing more is read', async () => {
@@ -837,7 +987,9 @@ test('a Stop that failed stands under Stop, and one that was too late says nothi
   api.stopRun.mockResolvedValue(noConnection);
   await open();
   await press('Stop, Free disk space 3');
-  expect(screen.getByRole('alert').textContent).toBe('Not stopped. Press Stop to try again.');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Whether it was stopped is not known. Press Stop again.',
+  );
   expect(button('Stop, Free disk space 3').getAttribute('aria-disabled')).toBe('false');
 
   await later(400);
@@ -935,7 +1087,6 @@ function keptVisit(): LoopVisit {
 
 test('the way back: the row of the run gets the focus, once the loop is there', async () => {
   // jsdom has none.
-  Element.prototype.scrollIntoView = () => {};
   visit.current = keptVisit();
   await open();
   await later(100);
@@ -946,7 +1097,6 @@ test('the way back: the row of the run gets the focus, once the loop is there', 
 });
 
 test('the way back: after a failed load, Try again leads on to the row', async () => {
-  Element.prototype.scrollIntoView = () => {};
   visit.current = { loopId: '3', isTaskWhole: false, leftRunId: '9' };
   api.readLoop.mockResolvedValue(noConnection);
   await open();
@@ -959,7 +1109,6 @@ test('the way back: after a failed load, Try again leads on to the row', async (
 });
 
 test('the way back takes no focus from another part', async () => {
-  Element.prototype.scrollIntoView = () => {};
   visit.current = keptVisit();
   const slow = held<Loop>();
   api.readLoop.mockReturnValue(slow.answer);
@@ -991,17 +1140,18 @@ test('the sentence of a failed press keeps its room, unread, until the next one 
 
   expect(screen.queryByRole('alert')).toBeNull();
   const room = document.querySelector('.one-loop-failure');
-  expect(room?.textContent).toBe('Not saved. Press Pause to try again.');
+  expect(room?.textContent).toBe('Whether it was saved is not known. Press Pause again.');
   expect(room?.hasAttribute('data-waiting')).toBe(true);
   await remove.give(noConnection);
   // A new element, which a screen reader reads out.
   expect(screen.getByRole('alert')).not.toBe(told);
-  expect(screen.getByRole('alert').textContent).toBe('Not saved. Press Delete to try again.');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Whether it was saved is not known. Press Delete again.',
+  );
   expect(document.querySelectorAll('.one-loop-failure')).toHaveLength(1);
 });
 
 test('the way back takes the place of a press only for the run that was pressed', async () => {
-  Element.prototype.scrollIntoView = () => {};
   const moved = vi.spyOn(Element.prototype, 'scrollTop', 'set');
   const keptPress = { runId: '7', rowTop: 300, showsRing: false };
   visit.current = { ...keptVisit(), press: keptPress };

@@ -50,6 +50,9 @@ function App({ place }: { place: RemindersPlace | undefined }) {
   if (!place) return <button type="button">Elsewhere</button>;
   return (
     <RemindersPage
+      isInSight={true}
+      isSwitched={false}
+      onOpenView={() => {}}
       place={place}
       list={list}
       listedAt={place}

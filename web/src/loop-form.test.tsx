@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { LoopForm } from './loop-form.tsx';
+import { startsRunAtOnce } from './loop-form-fields.ts';
 import { createLoopsApiFake, loop, loopsList } from './loops-api-fake.ts';
 import type { Loop, LoopWish } from './loops-types.ts';
 import { loginEnded, noConnection } from './memories-api-fake.ts';
@@ -12,6 +13,7 @@ const TASK_HINT =
 const LOGIN = 'Your login has ended. Logging in again drops what you typed here.';
 const CHANGED = 'Not saved. This loop was changed meanwhile.';
 const FIRST_RUN = 'The first run starts when you save.';
+const NEXT_RUN = 'A run starts when you save.';
 const RLO = '\u202E';
 
 // What the form of a new loop sends once it has a name and a task.
@@ -65,6 +67,7 @@ async function open(props: Props = {}) {
         api={api}
         hasLoginEnded={hasLoginEnded}
         readAgain={readAgain}
+        onTouched={() => {}}
         onSaved={onSaved}
         onSavedAfterLeaving={onSavedAfterLeaving}
         onFailedAfterLeaving={onFailedAfterLeaving}
@@ -191,7 +194,9 @@ test('first values', async () => {
     'Haiku costs least. With the others a few runs can reach the limit.',
   );
   expect(field('Dollars a month')).toMatchObject({ value: '5', required: true, type: 'number' });
-  expect(hintOf('Dollars a month')).toBe('At the limit it stops until the next month.');
+  expect(hintOf('Dollars a month')).toBe(
+    'At the limit it stops until the next month. At most $50, the limit for all loops.',
+  );
   expect(field('Last day')).toMatchObject({ value: '2027-01-31', required: true, type: 'date' });
   expect(hintOf('Last day')).toBe('It ends after this day.');
   expect(screen.getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
@@ -465,7 +470,10 @@ test.each([
   await open({ loop: loop('3') });
   api.changeLoop.mockResolvedValue(refusal(status, sentence));
   await press('Save changes');
-  expect(screen.getByRole('alert').textContent).toBe(sentence);
+  const wayOut = ' Copy what you typed, then press Cancel and Edit.';
+  expect(screen.getByRole('alert').textContent).toBe(
+    sentence === CHANGED ? `${sentence}${wayOut}` : sentence,
+  );
   // The page behind can show an older loop than the one that refused it.
   expect(readAgain).toHaveBeenCalledOnce();
 });
@@ -609,7 +617,7 @@ test('a change of another device is not saved over, also after no answer', async
   api.readLoop.mockResolvedValue(ok(loop('3', { ...WISH, name: 'Disk', version: 2 })));
   await pressAgain('Save changes');
   expect(api.changeLoop).toHaveBeenCalledTimes(2);
-  expect(screen.getByRole('alert').textContent).toBe(CHANGED);
+  expect(screen.getByRole('alert').textContent).toContain(CHANGED);
   expect(onSaved).not.toHaveBeenCalled();
 });
 
@@ -871,4 +879,112 @@ test('what comes after the form was left is told in its place', async () => {
   // Whether anything is read then is for the page to say.
   expect(readAgain).not.toHaveBeenCalled();
   expect(onSaved).not.toHaveBeenCalled();
+});
+
+/** The list as the server gives it, with this limit for all loops. */
+function limitForAllIs(usd: number) {
+  const { value } = loopsList([]);
+  api.readLoops.mockResolvedValue(ok({ ...value, all: { ...value.all, limitUsd: usd } }));
+}
+
+test.each<[string, number, string, Loop | undefined]>([
+  ['a new loop', 3, '3', undefined],
+  ['a new loop under a wider limit', 20, '5', undefined],
+  ['an edit', 3, '3', loop('3', { monthLimitUsd: 12 })],
+  ['an edit under a wider limit', 20, '12', loop('3', { monthLimitUsd: 12 })],
+])('the first limit is never over that of all loops: %s', async (_, forAll, first, edited) => {
+  limitForAllIs(forAll);
+  await open({ loop: edited });
+  expect(field('Dollars a month')).toMatchObject({ value: first, max: String(forAll) });
+  expect(hintOf('Dollars a month')).toBe(
+    `At the limit it stops until the next month. At most $${forAll}, the limit for all loops.`,
+  );
+});
+
+test('a credit in cents leaves a limit in whole dollars', async () => {
+  limitForAllIs(12.5);
+  await open({ loop: loop('3', { monthLimitUsd: 20 }) });
+  expect(field('Dollars a month').value).toBe('12');
+});
+
+test('a limit that was typed stays as it is when that of all loops comes later', async () => {
+  const { promise, resolve } = Promise.withResolvers<ReturnType<typeof loopsList>>();
+  api.readLoops.mockReturnValue(promise);
+  await open();
+  expect(hintOf('Dollars a month')).toBe('At the limit it stops until the next month.');
+  type('Dollars a month', '60');
+  resolve(loopsList([]));
+  await pass(0);
+  expect(hintOf('Dollars a month')).toContain('At most $50');
+  expect(field('Dollars a month').value).toBe('60');
+});
+
+const everyDay = { kind: 'times', timeOfDay: '09:00', repeat: 'day' } as const;
+
+test.each<[string, Partial<Loop>, () => void, boolean]>([
+  ['another interval', {}, () => choose('Every', '12 hours'), true],
+  ['Gengar decides', {}, () => choose('When', 'Gengar decides'), true],
+  [
+    'from a set time to an interval',
+    { when: everyDay },
+    () => choose('When', 'At an interval'),
+    true,
+  ],
+  ['due already', { state: 'due' }, () => choose('Every', '12 hours'), true],
+  [
+    'after the run under way',
+    { state: 'running', runningRunId: '9' },
+    () => choose('Every', '12 hours'),
+    true,
+  ],
+  [
+    'the run under way sets the next one itself',
+    { state: 'running', runningRunId: '9' },
+    () => choose('When', 'Gengar decides'),
+    false,
+  ],
+  ['the same interval', {}, () => choose('Every', '3 hours'), false],
+  ['another name alone', {}, () => type('Name', 'Disks'), false],
+  ['a set time', {}, () => choose('When', 'At a set time'), false],
+  ['paused', { state: 'paused', pauseReason: 'owner' }, () => choose('Every', '12 hours'), false],
+  [
+    'paused while a run goes on',
+    { state: 'running', pauseReason: 'owner' },
+    () => choose('Every', '12 hours'),
+    false,
+  ],
+  ['a command waits', { state: 'waiting' }, () => choose('Every', '12 hours'), false],
+  ['at a limit', { state: 'at_limit' }, () => choose('Every', '12 hours'), false],
+])('whether an edit says that a run starts: %s', async (_, changes, change, isSaid) => {
+  await open({ loop: loop('3', changes) });
+  expect(screen.queryByText(NEXT_RUN)).toBeNull();
+  change();
+  expect(screen.queryByText(NEXT_RUN) !== null).toBe(isSaid);
+  expect(screen.queryByText(FIRST_RUN)).toBeNull();
+});
+
+test('a set time starts no run, whatever it was before', () => {
+  const stored = loop('3');
+  const noon = { kind: 'times', timeOfDay: '12:00', repeat: 'day' } as const;
+  for (const when of [stored.when, everyDay]) {
+    expect(startsRunAtOnce({ ...stored, when }, stored, { ...WISH, when: noon })).toBe(false);
+  }
+});
+
+test('a press that was on its way to a button before the sentence came does not count', async () => {
+  await open({ loop: loop('3') });
+  choose('Every', '12 hours');
+  await press('Save changes');
+  expect(api.changeLoop).not.toHaveBeenCalled();
+  await pressAgain('Save changes');
+  expect(api.changeLoop).toHaveBeenCalledOnce();
+});
+
+test('an edit promises no run where its new limit leaves nothing', async () => {
+  await open({ loop: loop('3', { monthUsedUsd: 1.995 }) });
+  choose('Every', '12 hours');
+  type('Dollars a month', '2');
+  expect(screen.queryByText(NEXT_RUN)).toBeNull();
+  type('Dollars a month', '3');
+  expect(hintOf('Every')).toBe(NEXT_RUN);
 });

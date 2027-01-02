@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type SubmitEvent,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -16,7 +17,9 @@ import {
   isStoredAs,
   type LoopFields,
   lastDayLimits,
+  startsRunAtOnce,
   wishOf,
+  withinLimit,
 } from './loop-form-fields.ts';
 import type { Loop, LoopsApi, LoopWish } from './loops-types.ts';
 import { showFromStart } from './memory-correction.tsx';
@@ -63,6 +66,9 @@ const MONTH_DAYS = Array.from({ length: 31 }, (_, index) => ({
 const MODELS_BY_COST: Model[] = ['haiku', 'sonnet', 'opus', 'fable'];
 const MODELS = MODELS_BY_COST.map((model) => ({ value: model, words: modelName(model) }));
 
+// The server's own sentence.
+const CHANGED_MEANWHILE = 'Not saved. This loop was changed meanwhile.';
+const AT_THE_LIMIT = 'At the limit it stops until the next month.';
 const VERSION_OF_NEW_LOOP = 1;
 const LOGIN_ENDED = 'Your login has ended. Logging in again drops what you typed here.';
 
@@ -73,8 +79,11 @@ type SaveWord = 'Start loop' | 'Save changes' | 'Set again';
 
 type LoopFormProps = {
   loop?: Loop; // the one to edit, or to set again where it has ended or was deleted
+  loopNow?: Loop; // the same as the page has read it last, since the form can have waited for long
   api: LoopsApi;
   hasLoginEnded: boolean; // by the last read of the page
+  /** Whether something was changed here or sent, so that a step to another place keeps the form. */
+  onTouched(isTouched: boolean): void;
   readAgain(): Promise<void>; // the page, which also finds out whether the login has ended
   onSaved(stored: Loop): void;
   // In their place once the form was left while the press waited.
@@ -85,20 +94,27 @@ type LoopFormProps = {
 
 /** One form for a new loop, for a change and for Set again, in the place of the list or the loop. */
 export function LoopForm(props: LoopFormProps) {
-  const { api, hasLoginEnded } = props;
+  const { api, hasLoginEnded, onTouched } = props;
   const [createId] = useState(() => crypto.randomUUID());
   // As it was when the form opened. A later one has another version and can have other words, and a
   // press must not be saved over a change that the form does not show.
   const [loop] = useState(props.loop);
   const isSetAgain = loop !== undefined && hasEnded(loop);
   const isEdit = loop !== undefined && !isSetAgain;
+  const loopNow = props.loopNow ?? loop;
   // It stays paused until Resume, so nothing here may promise a run.
   const isPaused = loop !== undefined && loop.pauseReason !== null;
   let saveWord: SaveWord = 'Start loop';
   if (isPaused) saveWord = 'Set again';
   if (isEdit) saveWord = 'Save changes';
-  const [fields, setFields] = useState(() => firstFields(loop, isSetAgain));
-  const limitForAll = useLimitForAll(api);
+  // What the fields began with.
+  const [first, setFirst] = useState(() => firstFields(loop, isSetAgain));
+  const [fields, setFields] = useState(first);
+  const limitForAll = useLimitForAll(api, (limit) => {
+    setFirst(withinLimit(first, limit));
+    // What was typed meanwhile stays.
+    setFields((now) => (now.monthLimit === first.monthLimit ? withinLimit(now, limit) : now));
+  });
   const [problem, setProblem] = useState<Problem>();
   const [pressNumber, setPressNumber] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
@@ -114,6 +130,11 @@ export function LoopForm(props: LoopFormProps) {
   const buttonsMovedAtRef = useRef(Number.NEGATIVE_INFINITY);
   const hasProblem = hasLoginEnded || problem !== undefined;
   const { whenKind, repeat } = fields;
+  let runWords: string | undefined;
+  if (!isEdit && !isPaused) runWords = 'The first run starts when you save.';
+  if (isEdit && loopNow && startsRunAtOnce(loop, loopNow, wishOf(fields))) {
+    runWords = 'A run starts when you save.';
+  }
 
   useEffect(() => {
     isLeftRef.current = false;
@@ -121,6 +142,10 @@ export function LoopForm(props: LoopFormProps) {
       isLeftRef.current = true;
     };
   }, []);
+
+  const isTouched = pressNumber > 0 || JSON.stringify(fields) !== JSON.stringify(first);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each change is told once
+  useLayoutEffect(() => onTouched(isTouched), [isTouched]);
 
   useLayoutEffect(() => {
     const field = nameRef.current;
@@ -131,7 +156,7 @@ export function LoopForm(props: LoopFormProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: each of these brings or takes fields
   useLayoutEffect(() => {
     buttonsMovedAtRef.current = performance.now();
-  }, [whenKind, repeat]);
+  }, [whenKind, repeat, runWords]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each press brings its sentence anew
   useLayoutEffect(() => {
@@ -293,7 +318,7 @@ export function LoopForm(props: LoopFormProps) {
             label="Every"
             choices={INTERVALS}
             value={fields.minutes}
-            hint={isEdit || isPaused ? undefined : 'The first run starts when you save.'}
+            hint={runWords}
             onChoose={(minutes) => change({ minutes })}
           />
         )}
@@ -301,9 +326,12 @@ export function LoopForm(props: LoopFormProps) {
           <SetTimesFields fields={fields} isReadOnly={isSaving} onChange={change} />
         )}
         {whenKind === 'self' && (
-          <p className="reminder-form-hint">
-            After each run it sets the next one, from 15 minutes to 7 days ahead.
-          </p>
+          <>
+            <p className="reminder-form-hint">
+              After each run it sets the next one, from 15 minutes to 7 days ahead.
+            </p>
+            {isEdit && runWords && <p className="reminder-form-hint">{runWords}</p>}
+          </>
         )}
       </div>
       <h2 className="loop-form-heading">Limits</h2>
@@ -314,7 +342,14 @@ export function LoopForm(props: LoopFormProps) {
         hint="Haiku costs least. With the others a few runs can reach the limit."
         onChoose={(model) => change({ model })}
       />
-      <InputField label="Dollars a month" hint="At the limit it stops until the next month.">
+      <InputField
+        label="Dollars a month"
+        hint={
+          limitForAll === undefined
+            ? AT_THE_LIMIT
+            : `${AT_THE_LIMIT} At most $${limitForAll}, the limit for all loops.`
+        }
+      >
         {(attributes) => (
           <input
             {...attributes}
@@ -362,7 +397,9 @@ export function LoopForm(props: LoopFormProps) {
           <div className="chat-list-failure">
             <p className="chat-list-failure-line">
               <AlertMark />
-              <span>{hasLoginEnded ? LOGIN_ENDED : problem && sentenceOf(problem, saveWord)}</span>
+              <span>
+                {hasLoginEnded ? LOGIN_ENDED : problem && sentenceOf(problem, saveWord, loopNow)}
+              </span>
             </p>
           </div>
         </div>
@@ -410,12 +447,17 @@ export function LoopForm(props: LoopFormProps) {
 }
 
 /** Undefined until it is read, and where it cannot be. Then the server alone refuses what is over it. */
-function useLimitForAll(api: LoopsApi): number | undefined {
+function useLimitForAll(api: LoopsApi, onRead: (limitUsd: number) => void): number | undefined {
   const [limitUsd, setLimitUsd] = useState<number>();
+  const tell = useEffectEvent(onRead);
   useEffect(() => {
     let isLeft = false;
     void api.readLoops().then((answer) => {
-      if (answer.ok && !isLeft) setLimitUsd(answer.value.all.limitUsd);
+      if (!answer.ok || isLeft) return;
+      // A limit is in whole dollars, and the credit need not be.
+      const limit = Math.floor(answer.value.all.limitUsd);
+      setLimitUsd(limit);
+      tell(limit);
     });
     return () => {
       isLeft = true;
@@ -607,8 +649,13 @@ function problemOf({ failure }: FailedAnswer): Problem {
   return { kind: 'refused', sentence: failure.sentence };
 }
 
-/** The server's own sentence stands as it is, with nothing around it. */
-function sentenceOf(problem: Problem, saveWord: SaveWord): string {
+/** The server's own sentence stands as it is, and only one of them needs the way out after it. */
+function sentenceOf(problem: Problem, saveWord: SaveWord, loopNow: Loop | undefined): string {
+  if (problem.kind === 'refused' && problem.sentence === CHANGED_MEANWHILE && loopNow) {
+    // Every further press would be refused as well, and Cancel drops what was typed.
+    const opener = hasEnded(loopNow) ? 'Set again' : 'Edit';
+    return `${problem.sentence} Copy what you typed, then press Cancel and ${opener}.`;
+  }
   if (problem.kind === 'refused') return problem.sentence;
   if (problem.kind === 'failed') return `Not saved. Press ${saveWord} to try again.`;
   const unknown = `Whether it was saved is not known. Press ${saveWord}`;

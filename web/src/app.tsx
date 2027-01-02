@@ -20,7 +20,7 @@ import {
   useMovesUnderWay,
 } from './archived-notice.ts';
 import { withBoundedLayout } from './bounded-layout.ts';
-import { useChatAddress } from './chat-address.ts';
+import { type RemindersPlace, useChatAddress } from './chat-address.ts';
 import type { ChatFigures } from './chat-figures.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMemories } from './chat-memories.tsx';
@@ -41,7 +41,7 @@ import { ContextControl, ModelControl } from './ledge-controls.tsx';
 import { useLinkOutOfChat } from './link-out-of-chat.ts';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
-import { HoldsTypedText, loginEndedWords } from './login-ended-line.tsx';
+import { loginEndedWords, type TextAtRisk, TextAtRiskNow } from './login-ended-line.tsx';
 import { LoopsPage, useLoopsVisit } from './loops-page.tsx';
 import type { LoopsApi } from './loops-types.ts';
 import { Marker } from './marker.tsx';
@@ -83,6 +83,7 @@ import { usePush } from './push-device-state.ts';
 import { Question } from './question.tsx';
 import { useTapOnNotification } from './reminder-notifications-tap.ts';
 import { RemindersPage } from './reminders-page.tsx';
+import { notDrawnWhileUnseen } from './reminders-page-kept.ts';
 import type { RemindersApi } from './reminders-types.ts';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { RunPage } from './run-page.tsx';
@@ -225,6 +226,11 @@ type StatusLine = {
 type Unsent = 'nothing' | 'text' | 'files';
 
 const REMINDERS_AND_LOOPS = 'Reminders and loops';
+// Where a chat or the memories are open, for the pages that are kept for a form.
+const AWAY: RemindersPlace = {};
+const KeptRemindersPage = notDrawnWhileUnseen(RemindersPage);
+const KeptLoopsPage = notDrawnWhileUnseen(LoopsPage);
+const KeptOneLoop = notDrawnWhileUnseen(OneLoop);
 // The opener of the bar's menu button. A row's names its list and its chat.
 const BAR = 'bar';
 
@@ -265,18 +271,27 @@ export function App(props: AppProps) {
   const [openSheet, setOpenSheet] = useState<OpenSheet>();
   const [memoriesVisits] = useState(createVisits);
   const holdsTypedText = () => memoriesVisits.keptTexts.size > 0;
-  // Of reminders, loops and settings. Two of them can be open at once. At once, where the state is
-  // drawn later: the words about an ended login follow it.
+  // Of reminders, loops and settings. Several of them can be open at once. The ref has the count as it
+  // is at this moment, and the state the one that the words about an ended login are drawn with.
   const openForms = useRef(0);
   const [openFormCount, setOpenFormCount] = useState(0);
   const noteForm = useCallback((isOpen: boolean) => {
     openForms.current += isOpen ? 1 : -1;
     setOpenFormCount(openForms.current);
   }, []);
-  const isFormOpen = () => openForms.current > 0;
+  const isTextAtRiskNow = () => holdsTypedText() || openForms.current > 0;
   const reminderForms = useFormsOfPage(noteForm);
   const newLoopForm = useFormsOfPage(noteForm);
-  const login = useEndedLogin(holdsTypedText, isFormOpen, () => {
+  const loopForms = useFormsOfLoops(noteForm);
+  // A form in sight says itself what a new login drops. Where these words are drawn instead, every form
+  // is out of sight.
+  const waitingFormCount =
+    Number(reminderForms.isAny) + Number(newLoopForm.isAny) + loopForms.loopIds.length;
+  const textAtRisk = (): TextAtRisk => ({
+    isTyped: holdsTypedText() || openFormCount > waitingFormCount,
+    isFormWaiting: waitingFormCount > 0,
+  });
+  const login = useEndedLogin(loginEndedWords(textAtRisk()), isTextAtRiskNow, () => {
     setAskedChange(undefined);
     setAskedAct(undefined);
     // The notice in the message box says what the sheet cannot, and the sheet would cover it.
@@ -294,7 +309,6 @@ export function App(props: AppProps) {
   if (remindersPlace) shownView = 'reminders';
   if (isAtLoops) shownView = 'loops';
   const views = useViewSwitch(shownView);
-  // A tap on a notification leads from a list to any of these, and the way back is among them.
   const placeOfLists = remindersPlace ?? address.loops;
   // The chat is still open behind each of them, but nothing of it shows or is heard.
   const isChatBehind =
@@ -1352,9 +1366,10 @@ export function App(props: AppProps) {
   if (remindersPlace) listPage = { name: 'Reminders', heading: REMINDERS_AND_LOOPS };
   if (isAtLoops) listPage = { name: 'Loops', heading: REMINDERS_AND_LOOPS };
   if (isAtLoop) listPage = { name: 'Loop', heading: REMINDERS_AND_LOOPS };
-  // With a form that is laid aside a page is kept, out of sight, until the chat or the memories come.
-  const drawsReminders = remindersPlace || (placeOfLists && reminderForms.isAny);
-  const drawsLoops = isAtLoops || (placeOfLists && newLoopForm.isAny);
+  // With a form that is laid aside a page is kept, out of sight, wherever the owner goes.
+  const placeOfForms = placeOfLists ?? AWAY;
+  const drawsReminders = remindersPlace !== undefined || reminderForms.isAny;
+  const drawsLoops = isAtLoops || newLoopForm.isAny;
 
   return (
     <>
@@ -1432,96 +1447,8 @@ export function App(props: AppProps) {
         onNewChat={startNewChat}
         onBackToChat={leaveForChat}
       >
-        {placeOfLists && (
-          <HoldsTypedText value={() => holdsTypedText() || openFormCount > 0}>
-            {drawsReminders && (
-              <RemindersPage
-                place={placeOfLists}
-                isInSight={shownView === 'reminders'}
-                isSwitched={views.isSwitched}
-                onOpenView={openView}
-                api={remindersApi}
-                push={push}
-                list={reminders.list}
-                listedAt={reminders.listedAt}
-                failedAt={reminders.failedAt}
-                problem={reminders.problem}
-                isReloading={login.isReloading}
-                onRetry={reminders.retry}
-                readAgain={reminders.readAgain}
-                readAfterChange={reminders.readAfterChange}
-                say={statusLine.say}
-                takeBack={statusLine.takeBack}
-                noteForm={reminderForms.note}
-                formStep={address.formStep}
-              />
-            )}
-            {drawsLoops && (
-              <LoopsPage
-                place={placeOfLists}
-                isInSight={isAtLoops}
-                isSwitched={views.isSwitched}
-                onOpenView={openView}
-                push={push}
-                list={loops.list}
-                problem={loops.problem}
-                onRetry={loops.retry}
-                readAgain={loops.readAgain}
-                api={loopsApi}
-                creditUsd={credit.credit?.sizeUsd}
-                isReloading={login.isReloading}
-                hasLoginEnded={login.notice !== undefined}
-                visit={loopsVisit}
-                noteForm={noteForm}
-                noteNewLoopForm={newLoopForm.note}
-                formStep={address.formStep}
-                say={statusLine.say}
-                takeBack={statusLine.takeBack}
-                onLoginEnded={login.handleEnded}
-                onOpenLoop={(id) => address.openLoop(id)}
-                onOpenNewLoop={openNewLoop}
-              />
-            )}
-            {isAtLoop && (
-              <OneLoop
-                key={loopId}
-                loopId={loopId}
-                api={loopsApi}
-                isReloading={login.isReloading}
-                hasLoginEnded={login.notice !== undefined}
-                visit={loopVisit}
-                noteForm={noteForm}
-                formStep={address.formStep}
-                say={statusLine.say}
-                takeBack={statusLine.takeBack}
-                onLoginEnded={login.handleEnded}
-                onOpenLoops={leaveForLoops}
-                onOpenRun={(openedRunId) => address.openRun(loopId, openedRunId)}
-              />
-            )}
-            {isAtRun && (
-              <RunPage
-                key={`${loopId}/${runId}`}
-                loopId={loopId}
-                runId={runId}
-                read={run}
-                loopsApi={loopsApi}
-                api={api}
-                openReplyStream={openReplyStream}
-                drafts={drafts}
-                isReloading={login.isReloading}
-                hasLoginEnded={login.notice !== undefined}
-                say={statusLine.say}
-                takeBack={statusLine.takeBack}
-                onLoginEnded={login.handleEnded}
-                onAsk={hideNotice}
-                onAlwaysAllowed={readAlwaysAllowedInView}
-              />
-            )}
-          </HoldsTypedText>
-        )}
         {memoriesPlace && (
-          <HoldsTypedText value={holdsTypedText}>
+          <TextAtRiskNow value={textAtRisk}>
             <MemoriesPage
               place={memoriesPlace}
               visits={memoriesVisits}
@@ -1538,7 +1465,7 @@ export function App(props: AppProps) {
               onOpenMemory={openMemory}
               onOpenChat={openChatOfMemory}
             />
-          </HoldsTypedText>
+          </TextAtRiskNow>
         )}
         {!isChatBehind && (
           <MessageList
@@ -1554,6 +1481,95 @@ export function App(props: AppProps) {
             {messagesOrState()}
           </MessageList>
         )}
+        {/* Last, since one of them can be there out of sight while another page is open. */}
+        <TextAtRiskNow value={textAtRisk}>
+          {drawsReminders && (
+            <KeptRemindersPage
+              place={placeOfForms}
+              isInSight={shownView === 'reminders'}
+              isSwitched={views.isSwitched}
+              onOpenView={openView}
+              api={remindersApi}
+              push={push}
+              list={reminders.list}
+              listedAt={reminders.listedAt}
+              failedAt={reminders.failedAt}
+              problem={reminders.problem}
+              isReloading={login.isReloading}
+              onRetry={reminders.retry}
+              readAgain={reminders.readAgain}
+              readAfterChange={reminders.readAfterChange}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
+              noteForm={reminderForms.note}
+              formStep={address.formStep}
+            />
+          )}
+          {drawsLoops && (
+            <KeptLoopsPage
+              place={placeOfForms}
+              isInSight={isAtLoops}
+              isSwitched={views.isSwitched}
+              onOpenView={openView}
+              push={push}
+              list={loops.list}
+              problem={loops.problem}
+              onRetry={loops.retry}
+              readAgain={loops.readAgain}
+              api={loopsApi}
+              creditUsd={credit.credit?.sizeUsd}
+              isReloading={login.isReloading}
+              hasLoginEnded={login.notice !== undefined}
+              visit={loopsVisit}
+              noteForm={noteForm}
+              noteNewLoopForm={newLoopForm.note}
+              formStep={address.formStep}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
+              onLoginEnded={login.handleEnded}
+              onOpenLoop={(id) => address.openLoop(id)}
+              onOpenNewLoop={openNewLoop}
+            />
+          )}
+          {loopsToDraw(loopForms.loopIds, isAtLoop ? loopId : undefined).map((id) => (
+            <KeptOneLoop
+              key={id}
+              loopId={id}
+              place={placeOfForms}
+              isInSight={isAtLoop && id === loopId}
+              api={loopsApi}
+              isReloading={login.isReloading}
+              hasLoginEnded={login.notice !== undefined}
+              visit={loopVisit}
+              noteForm={loopForms.note}
+              formStep={address.formStep}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
+              onLoginEnded={login.handleEnded}
+              onOpenLoops={leaveForLoops}
+              onOpenRun={(openedRunId) => address.openRun(id, openedRunId)}
+            />
+          ))}
+          {isAtRun && (
+            <RunPage
+              key={`${loopId}/${runId}`}
+              loopId={loopId}
+              runId={runId}
+              read={run}
+              loopsApi={loopsApi}
+              api={api}
+              openReplyStream={openReplyStream}
+              drafts={drafts}
+              isReloading={login.isReloading}
+              hasLoginEnded={login.notice !== undefined}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
+              onLoginEnded={login.handleEnded}
+              onAsk={hideNotice}
+              onAlwaysAllowed={readAlwaysAllowedInView}
+            />
+          )}
+        </TextAtRiskNow>
       </Frame>
       <ChatListDrawer open={isDrawerOpen} onClose={closeDrawer}>
         {chatList}
@@ -1915,13 +1931,35 @@ function useFormsOfPage(noteForm: (isOpen: boolean) => void) {
   return { isAny, note };
 }
 
+/** The same for the pages of loops, which have a form each. */
+function useFormsOfLoops(noteForm: (isOpen: boolean) => void) {
+  const [loopIds, setLoopIds] = useState<string[]>([]);
+  const note = useCallback(
+    (isOpen: boolean, id: string) => {
+      setLoopIds((before) => (isOpen ? [...before, id] : before.filter((one) => one !== id)));
+      noteForm(isOpen);
+    },
+    [noteForm],
+  );
+  return { loopIds, note };
+}
+
+/**
+ * The loop on show, and those that are kept for their forms. Always in the same order, since a page
+ * that changes its place among them would lose its focus and how far it was scrolled.
+ */
+function loopsToDraw(idsWithForm: string[], shownId: string | undefined): string[] {
+  const ids = shownId === undefined ? idsWithForm : [...idsWithForm, shownId];
+  return [...new Set(ids)].sort();
+}
+
 /**
  * The first refused request reloads the page. A login refused after that is told, and so is one
  * that ends over a typed text, which a reload would drop.
  */
 function useEndedLogin(
-  holdsTypedText: () => boolean,
-  isFormOpen: () => boolean, // which says itself what a new login would drop
+  words: string, // as of the last drawing. What was typed can have been saved or dropped since
+  isTextAtRiskNow: () => boolean, // read as it is at this moment
   onEnded: () => void,
 ) {
   const [state, setState] = useState<'unknown' | 'reloading' | 'ended'>('unknown');
@@ -1931,8 +1969,7 @@ function useEndedLogin(
   function handleEnded() {
     if (isReloading.current) return;
     onEnded();
-    const isTextAtRisk = holdsTypedText() || isFormOpen();
-    isReloading.current = !isTextAtRisk && reloadOnceForLogin();
+    isReloading.current = !isTextAtRiskNow() && reloadOnceForLogin();
     setState(isReloading.current ? 'reloading' : 'ended');
   }
 
@@ -1943,8 +1980,6 @@ function useEndedLogin(
     return () => document.removeEventListener(UPLOAD_LOGIN_ENDED, take);
   }, []);
 
-  // What was typed can have been saved or dropped since the refusal.
-  const words = loginEndedWords(holdsTypedText());
   const ended = useMemo<Notice>(() => ({ text: words, action: LOG_IN_AGAIN }), [words]);
 
   const hideNotice = useCallback(() => {
@@ -2115,7 +2150,10 @@ function useFocusOnReturn(isChatBehind: boolean, findLinkOut: () => HTMLElement 
     const hasReturned = wasChatBehind.current && !isChatBehind;
     wasChatBehind.current = isChatBehind;
     // What had the focus is gone. A press in the chat list keeps it there.
-    if (hasReturned && document.activeElement === document.body) {
+    const { activeElement } = document;
+    // A browser takes it from a field that is out of sight only a frame later.
+    const isLost = activeElement === document.body || activeElement?.closest('[hidden]');
+    if (hasReturned && isLost) {
       const link = findLinkOut();
       if (!link) {
         focusMessageList(showsRing.current);

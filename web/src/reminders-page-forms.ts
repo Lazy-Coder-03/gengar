@@ -6,8 +6,15 @@ import type { Reminder } from './reminders-types.ts';
 /** Where a page can be while a form of it is open or laid aside. */
 type PagePlace = RemindersPlace | LoopsPlace;
 
-/** In the place of the list, until it is left or another address is opened. */
-export type OpenForm = {
+/** What `useForms` keeps of any form. */
+type KeptForm = {
+  key: string;
+  place: PagePlace; // where it is in sight
+  isTouched?: boolean; // something was changed in it or sent from it
+};
+
+/** In the place of the list, until it is closed or another address is opened. */
+export type OpenForm = KeptForm & {
   key: string; // of the reminder to edit, or of the one new one
   place: RemindersPlace; // where it is in sight
   reminder?: Reminder; // the one to edit
@@ -16,14 +23,14 @@ export type OpenForm = {
 };
 
 /**
- * The form in sight, and those that a tap on a notification has laid aside. These stay unseen with
- * what was typed in them, until the same form is opened again. Any other step drops the one in sight.
+ * The form in sight, and those that a step to another place has laid aside. These stay unseen with what
+ * was typed in them, until the same form is opened again. One in which nothing was changed is dropped.
  */
-export function useForms<Form extends { key: string; place: PagePlace }>(place: PagePlace) {
+export function useForms<Form extends KeptForm>(place: PagePlace) {
   const [state, setState] = useState({ place, forms: [] as Form[] });
   let { forms } = state;
   if (state.place !== place) {
-    if (!place.isFromTap) forms = forms.filter((one) => one.place !== state.place);
+    forms = forms.filter((one) => one.place !== state.place || one.isTouched);
     setState({ place, forms });
   }
   // For an answer that comes after later steps.
@@ -43,8 +50,15 @@ export function useForms<Form extends { key: string; place: PagePlace }>(place: 
     open(form: Form) {
       setState((before) => {
         const others = before.forms.filter(({ key }) => key !== form.key);
-        return { ...before, forms: [...others, form] };
+        const isTouched = before.forms.find(({ key }) => key === form.key)?.isTouched;
+        return { ...before, forms: [...others, { ...form, isTouched }] };
       });
+    },
+    noteTouched(key: string, isTouched: boolean) {
+      setState((before) => ({
+        ...before,
+        forms: before.forms.map((one) => (one.key === key ? { ...one, isTouched } : one)),
+      }));
     },
     drop,
     /** The place where the form is in sight now, if it is. */
@@ -58,22 +72,36 @@ export function useForms<Form extends { key: string; place: PagePlace }>(place: 
 }
 
 /**
- * What came of a form that is laid aside, until the next press or another address. `pressNumber` is
- * that of the last press here.
+ * What came of a form that is laid aside, until the next press or another address. While the page is
+ * out of sight it waits for the address at which that comes back. `pressNumber` is that of the last
+ * press here.
  */
-export function useUnseenResult(place: RemindersPlace, pressNumber: number | undefined) {
+export function useUnseenResult(
+  place: RemindersPlace,
+  isInSight: boolean,
+  pressNumber: number | undefined,
+) {
   const [told, setTold] = useState<Told>();
+  if (told?.place === 'next' && isInSight) setTold({ ...told, place, pressNumber });
   // For an answer that comes after later steps.
-  const latestRef = useRef({ place, pressNumber });
+  const latestRef = useRef({ place, isInSight, pressNumber });
   useLayoutEffect(() => {
-    latestRef.current = { place, pressNumber };
+    latestRef.current = { place, isInSight, pressNumber };
   });
   const isHere = told?.place === place;
   return {
     hasStrip: isHere, // which keeps its room
     result: isHere && told.pressNumber === pressNumber ? told.result : undefined,
-    tell: (result: PressResult) => setTold({ ...latestRef.current, result }),
+    tell(result: PressResult) {
+      const latest = latestRef.current;
+      const shownAt = latest.isInSight ? latest.place : 'next';
+      setTold({ place: shownAt, pressNumber: latest.pressNumber, result });
+    },
   };
 }
 
-type Told = { place: RemindersPlace; pressNumber: number | undefined; result: PressResult };
+type Told = {
+  place: RemindersPlace | 'next';
+  pressNumber: number | undefined;
+  result: PressResult;
+};

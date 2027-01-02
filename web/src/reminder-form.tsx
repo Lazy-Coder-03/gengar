@@ -43,7 +43,9 @@ type ReminderFormProps = {
   reminder?: Reminder; // the one to edit, as the list has it now
   api: RemindersApi;
   hasLoginEnded: boolean; // by the last read of the page
-  isInSight: boolean; // a tap on a notification can lay it aside, also while its press waits
+  isInSight: boolean; // a step to another place can lay it aside, also while its press waits
+  /** Whether something was changed here or sent, so that a step to another place keeps the form. */
+  onTouched(isTouched: boolean): void;
   readAgain(): Promise<void>; // finds out whether the login has ended
   /** Once the server has it, also when the form was left meanwhile. */
   onStored(stored: Reminder): Promise<void>;
@@ -86,6 +88,14 @@ export function ReminderForm(allProps: ReminderFormProps) {
   // When the buttons came, or a sentence moved them.
   const buttonsMovedAtRef = useRef(Number.NEGATIVE_INFINITY);
   const hasProblem = hasLoginEnded || problem !== undefined;
+  const stored = { ...(reminder ?? first), weekDays: storedWeekDays ?? weekDaysOf(day) };
+  const isSameAsStored = (name: keyof ReminderWish) =>
+    JSON.stringify(touched[name]) === JSON.stringify(stored[name]);
+  const touchedNames = Object.keys(touched) as (keyof ReminderWish)[];
+  const isTouched = pressNumber > 0 || !touchedNames.every(isSameAsStored);
+  const { onTouched } = props;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each change is told once
+  useLayoutEffect(() => onTouched(isTouched), [isTouched]);
 
   useEffect(() => {
     isLeftRef.current = false;

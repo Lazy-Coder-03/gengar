@@ -39,6 +39,9 @@ function Reminders({ place }: { place: RemindersPlace | undefined }) {
   if (!place) return null;
   return (
     <RemindersPage
+      isInSight={true}
+      isSwitched={false}
+      onOpenView={() => {}}
       {...reminders}
       place={place}
       api={api}
@@ -341,7 +344,7 @@ test('a form that is brought back while its press waits ends as any other', asyn
   expect(document.activeElement).toBe(row);
 });
 
-test('any other step drops the form that is open, and none that a tap laid aside', async () => {
+test('any other step lays the form aside too, and drops one in which nothing was changed', async () => {
   const goTo = await open();
   await press('New reminder');
   type('Repot the fern');
@@ -350,12 +353,31 @@ test('any other step drops the form that is open, and none that a tap laid aside
   await press('Go on with the new reminder');
   expect(words().value).toBe('Repot the fern');
   await goTo({});
+  expect(noteForm).toHaveBeenLastCalledWith(true);
+  await press('Go on with the new reminder');
+  expect(words().value).toBe('Repot the fern');
+  type('');
+  await goTo({});
   expect(noteForm).toHaveBeenLastCalledWith(false);
-  await press('New reminder');
-  expect(words().value).toBe('');
+  expect(screen.getByRole('button', { name: 'New reminder' })).toBeDefined();
 });
 
-test('a second tap keeps the form too, and leaving the page drops it', async () => {
+test('a form that was sent without a change is kept for what came of it', async () => {
+  const goTo = await open();
+  serverHas(plants);
+  await goTo({ reminderId: '3' });
+  await press('Edit');
+  const answer = hold('changeReminder');
+  await press('Save changes');
+  await goTo({ ...TAP });
+  await answer(noConnection);
+  expect(noteForm).toHaveBeenLastCalledWith(true);
+  await goTo({ reminderId: '3' });
+  await press('Go on with Edit');
+  expect(form()).not.toBeNull();
+});
+
+test('a second tap keeps the form too, and ends with the page', async () => {
   const goTo = await open();
   await press('New reminder');
   type('Repot the fern');

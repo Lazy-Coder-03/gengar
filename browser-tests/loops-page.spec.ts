@@ -75,7 +75,7 @@ const LOOPS = [
     name: 'Count the leeks',
     part: 'deleted',
     state: 'deleted',
-    stateLine: 'Gone with its runs on Fri 8 Jan 2027, 10:20',
+    stateLine: 'Deleted. Gone with its runs on Fri 8 Jan 2027, 10:20',
     costLine: '$0.00 in all',
   },
 ];

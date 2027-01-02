@@ -11,7 +11,7 @@ const VIEWS: { view: PageView; word: string }[] = [
 
 type PageViewsRowProps = {
   view: PageView; // the one on show
-  onOpenView?(view: PageView): void; // without it the browser follows the link itself
+  onOpenView(view: PageView): void;
   isStaying: boolean; // the button, which leads to a form that is laid aside, stays in sight
   children?: ReactNode; // the button that adds to the list
 };
@@ -21,7 +21,6 @@ export function PageViewsRow({ view, onOpenView, isStaying, children }: PageView
   function open(event: MouseEvent, opened: PageView) {
     // These ask the browser itself for a new tab or window.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (!onOpenView) return;
     event.preventDefault();
     onOpenView(opened);
   }

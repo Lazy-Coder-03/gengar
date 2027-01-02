@@ -5416,7 +5416,9 @@ test('the view shows no failure while the page loads anew for a login', async ()
   expect(loginNotice()).toBeNull();
   expect(column().queryByText('The list did not load.')).toBeNull();
   expect(
-    column().getByText('These run without asking, in every chat that has read no code.'),
+    column().getByText(
+      'These run without asking, in every chat and every run of a loop that has read no code.',
+    ),
   ).toBeDefined();
 });
 
@@ -10750,7 +10752,7 @@ describe('a text typed for a memory', () => {
       await lookAtPage();
       expect(reload).not.toHaveBeenCalled();
       expect(loginNotice()?.textContent).toMatch(
-        /Logging in here drops the correction you typed.*log in from another tab and come back/,
+        /Logging in here drops what you typed\. To keep it, log in from another tab and come back/,
       );
     },
   );
@@ -13274,7 +13276,9 @@ describe('the loops', () => {
     loopsApi.readLoops.mockResolvedValue(loopsList(rows));
     await act(async () => answer(ok(loop('9', { name: 'Heap' }))));
     expect(within(region()).getByRole('link', { name: 'Heap' })).toBeDefined();
-    expect(statusLine()).toBe('');
+    // The form was laid aside with its press, and its list is in sight again.
+    expect(statusLine()).toBe('Loop started: Heap');
+    expect(button('New loop')).toBeDefined();
   });
 
   test('back from a new loop leads to no row of a loop opened before', async () => {
@@ -13455,6 +13459,122 @@ describe('the two views of reminders and loops', () => {
     },
   );
 
+  describe('the form on the page of a loop', () => {
+    beforeEach(() => {
+      loopsApi.readLoop.mockImplementation(async (id) => ok(loop(id, { name: `Loop ${id}` })));
+      // A test before that held the clock leaves jsdom without frames.
+      vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
+        window.setTimeout(() => frame(performance.now())),
+      );
+      vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
+    });
+
+    // By its role, which one out of sight has not.
+    const name = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+
+    async function typeEdit(text: string) {
+      await waitForButton();
+      await press(button('Edit'));
+      fireEvent.change(name(), { target: { value: text } });
+    }
+
+    test.each(['/loops/5', '/loops/3/7', '/reminders/3'])(
+      'a tap that leads to %s lays it aside, and it comes back at its own loop',
+      async (address) => {
+        await openPage('/loops/3');
+        await typeEdit('Typed at 3');
+        await tap(address);
+        expect(document.location.pathname).toBe(address);
+        expect(screen.queryByRole('form')).toBeNull();
+        expect(screen.queryByRole('button', { name: /^Go on with/ })).toBeNull();
+        await goBack('/loops/3');
+        await waitForButton();
+        await press(button('Go on with Edit'));
+        expect(name().value).toBe('Typed at 3');
+        expect(loopsApi.changeLoop).not.toHaveBeenCalled();
+      },
+    );
+
+    test('two loops keep a form each, and a form that goes leaves the other in its place', async () => {
+      await openPage('/loops/3');
+      await typeEdit('Typed at 3');
+      await tap('/loops/5');
+      expect(button('Edit')).toBeDefined();
+      await typeEdit('Typed at 5');
+      await tap('/loops/3');
+      await waitForButton();
+      await press(button('Go on with Edit'));
+      expect(name().value).toBe('Typed at 3');
+      // The pages keep their order, as one that is moved loses its focus and its place.
+      const pages = () =>
+        [...document.querySelectorAll<HTMLElement>('main [aria-label="Loop"]')].map((one) =>
+          one.hidden ? 'kept' : 'shown',
+        );
+      expect(pages()).toEqual(['shown', 'kept']);
+      await waitForButton();
+      await press(button('Cancel'));
+      expect(document.activeElement).toBe(button('Edit'));
+      expect(pages()).toEqual(['shown', 'kept']);
+      await waitFor(() => expect(history.state).toBeNull());
+      await tap('/loops/5');
+      // Without a form the page of loop 3 is not kept.
+      expect(pages()).toEqual(['shown']);
+      await waitForButton();
+      await press(button('Go on with Edit'));
+      expect(name().value).toBe('Typed at 5');
+    });
+
+    test('from a run of the same loop the focus goes to its row', async () => {
+      await openPage('/loops/3');
+      await typeEdit('Typed at 3');
+      await tap('/loops/3/7');
+      await press(button('Back to loop'));
+      await wait(50);
+      expect(document.activeElement?.getAttribute('href')).toBe('/loops/3/7');
+      expect(button('Go on with Edit')).toBeDefined();
+    });
+
+    test('a press that is answered at another page is not told there', async () => {
+      await openPage('/loops/3');
+      await typeEdit('Typed at 3');
+      await tap('/loops/3');
+      await waitForButton();
+      const answer = holdNext(loopsApi.pauseLoop);
+      await press(button('Pause'));
+      await tap('/loops/5');
+      const heard = followStatusLine();
+      await answer(ok(loop('3', { state: 'paused', pauseReason: 'owner' })));
+      await settle();
+      expect(heard).toEqual([]);
+    });
+
+    test('a press that is answered late leaves the way back to a run of another loop', async () => {
+      loopsApi.readRuns.mockImplementation(async (id) =>
+        ok({ runs: [runRow(id === '5' ? '8' : '7')], hasMore: false }),
+      );
+      await openPage('/loops/3');
+      await typeEdit('Typed at 3');
+      await tap('/loops/3');
+      await waitForButton();
+      const answer = holdNext(loopsApi.pauseLoop);
+      await press(button('Pause'));
+      await tap('/loops/5/8');
+      await answer(ok(loop('3', { state: 'paused', pauseReason: 'owner' })));
+      await settle();
+      await press(button('Back to loop'));
+      await wait(50);
+      expect(document.activeElement?.getAttribute('href')).toBe('/loops/5/8');
+    });
+
+    test('a tap to the same loop gives the focus to what scrolls', async () => {
+      await openPage('/loops/3');
+      await typeEdit('Typed at 3');
+      name().focus();
+      await tap('/loops/3');
+      expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Loop' }));
+    });
+  });
+
   test('a tap on a notification of a loop lays the form of a reminder aside', async () => {
     await openPage('/reminders');
     await waitForButton();
@@ -13468,19 +13588,31 @@ describe('the two views of reminders and loops', () => {
     expect(screen.getByLabelText<HTMLInputElement>('What').value).toBe('Oil the hinges');
   });
 
-  test('a form laid aside is at risk of a new login until the chat drops it', async () => {
+  test('a form laid aside is at risk of a new login, also in a chat, until it is closed', async () => {
     await openPage('/loops');
     await typeNewLoop('Heap');
     await tap('/loops/3');
     loopsApi.readLoop.mockResolvedValue(loginEnded);
     await lookAtPage();
     expect(reload).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toContain('drops');
+    // The form is not in sight here either.
+    expect(screen.getByRole('alert').textContent).toContain(
+      'drops the loop or reminder you began.',
+    );
 
     await press(backToChat());
+    api.listChats.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    expect(reload).not.toHaveBeenCalled();
+    expect(loginNotice()?.textContent).toContain(
+      'Your login has ended. Logging in here drops the loop or reminder you began. To keep it, log in from another tab and come back.',
+    );
+
     await goTo('/loops');
-    expect(button('New loop')).toBeDefined();
-    loopsApi.readLoops.mockResolvedValue(loginEnded);
+    await waitForButton();
+    await press(button('Go on with the new loop'));
+    await waitForButton();
+    await press(button('Cancel'));
     await lookAtPage();
     expect(reload).toHaveBeenCalledOnce();
   });
@@ -13566,13 +13698,159 @@ describe('the two views of reminders and loops', () => {
     }
   });
 
-  test('a form that is left by another step than a tap is dropped', async () => {
+  test('an ended login names both a correction and a form that wait', async () => {
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+    await openPage('/memories/7');
+    await typeCorrection('Waters bed 7 at night');
+    await goTo('/loops');
+    await typeNewLoop('Heap');
+    await press(backToChat());
+    api.listChats.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    expect(loginNotice()?.textContent).toContain(
+      'Logging in here drops what you typed and the loop or reminder you began. To keep them, log in from another tab and come back.',
+    );
+  });
+
+  const openedForms: [string, string, string, string][] = [
+    ['a new loop', '/loops', 'New loop', 'the new loop'],
+    ['Edit of a loop', '/loops/3', 'Edit', 'Edit'],
+    ['a new reminder', '/reminders', 'New reminder', 'the new reminder'],
+    ['Edit of a reminder', '/reminders/3', 'Edit', 'Edit'],
+  ];
+  const firstField = () => screen.getByRole<HTMLInputElement>('textbox', { name: /^(Name|What)$/ });
+
+  /** Opens a form at its address, with a chat behind it. */
+  async function openFormOver(address: string, word: string) {
+    isDesktop = true;
+    remindersApi.readReminders.mockResolvedValue(remindersList([plants]));
+    await openPage('/chats/1');
+    await goTo(address);
+    await waitForButton();
+    await press(button(word));
+  }
+
+  const waysOut: [string, () => Promise<unknown>][] = [
+    ['Back to chat', () => press(backToChat())],
+    ['a chat of the list', () => press(column().getByRole('link', { name: /Build a kite/ }))],
+    ['New chat', () => press(column().getByRole('button', { name: 'New chat' }))],
+    ['the memories', () => press(column().getByRole('link', { name: 'Memories' }))],
+  ];
+
+  test.each(openedForms.flatMap((form) => waysOut.map((way) => [...form, ...way] as const)))(
+    '%s (%s) is laid aside by another step: %s, %s, %s',
+    async (_form, address, word, goOn, _way, leave) => {
+      await openFormOver(address, word);
+      fireEvent.change(firstField(), { target: { value: 'Typed' } });
+      await leave();
+      expect(document.location.pathname).not.toBe(address);
+      expect(screen.queryByRole('form')).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Go on with/ })).toBeNull();
+
+      await goTo(address);
+      await waitForButton();
+      await press(button(`Go on with ${goOn}`));
+      expect(firstField().value).toBe('Typed');
+      expect(loopsApi.createLoop).not.toHaveBeenCalled();
+      expect(loopsApi.changeLoop).not.toHaveBeenCalled();
+      expect(remindersApi.createReminder).not.toHaveBeenCalled();
+      expect(remindersApi.changeReminder).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(openedForms)(
+    '%s (%s) in which nothing was changed is dropped',
+    async (_, address, word) => {
+      // The first limit of a new loop is lowered to that of all, which is no change of the owner's.
+      const list = loopsList([loopRow('3', { name: 'Disk' })]).value;
+      loopsApi.readLoops.mockResolvedValue(ok({ ...list, all: { ...list.all, limitUsd: 3 } }));
+      await openFormOver(address, word);
+      const before = firstField().value;
+      // What was typed and taken out again is no change either.
+      fireEvent.change(firstField(), { target: { value: 'Typed' } });
+      fireEvent.change(firstField(), { target: { value: before } });
+      await press(backToChat());
+      expect(document.querySelector('main [hidden]')).toBeNull();
+      await goTo(address);
+      await waitForButton();
+      expect(button(word)).toBeDefined();
+    },
+  );
+
+  test.each(openedForms)(
+    'an ended login in a chat names the form that waits: %s (%s)',
+    async (_, address, word) => {
+      await openFormOver(address, word);
+      fireEvent.change(firstField(), { target: { value: 'Typed' } });
+      await press(backToChat());
+      api.listChats.mockResolvedValue(loginEnded);
+      await lookAtPage();
+      expect(loginNotice()?.textContent).toContain(
+        'Logging in here drops the loop or reminder you began. To keep it,',
+      );
+    },
+  );
+
+  test('the link in the foot of the chat list lays the form of a loop aside', async () => {
+    await openFormOver('/loops/3', 'Edit');
+    fireEvent.change(firstField(), { target: { value: 'Typed' } });
+    await press(column().getByRole('link', { name: 'Reminders and loops' }));
+    expect(document.location.pathname).toBe('/reminders');
+    await goTo('/loops/3');
+    await waitForButton();
+    await press(button('Go on with Edit'));
+    expect(firstField().value).toBe('Typed');
+  });
+
+  test('a page that is kept behind a chat reads nothing and leaves the chat its focus', async () => {
+    await openFormOver('/loops/3', 'Edit');
+    fireEvent.change(firstField(), { target: { value: 'Typed' } });
+    firstField().focus();
+    await goTo('/chats/1');
+    expect(document.activeElement).toBe(messageList());
+    const reads = loopsApi.readLoop.mock.calls.length;
+    await lookAtPage();
+    expect(loopsApi.readLoop).toHaveBeenCalledTimes(reads);
+    expect(screen.queryByRole('group', { name: 'Loop' })).toBeNull();
+  });
+
+  test('a refused save of a reminder is told once its page is there again', async () => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([plants]));
+    await openPage('/reminders/3');
+    await waitForButton();
+    await press(button('Edit'));
+    fireEvent.change(firstField(), { target: { value: 'Oil the hinges' } });
+    await waitForButton();
+    const answer = holdNext(remindersApi.changeReminder);
+    await press(button('Save changes'));
+    await tap('/loops/3');
+    await answer({
+      ok: false,
+      failure: { kind: 'refused', status: 400, sentence: 'This time has passed.', body: {} },
+    });
+    await settle();
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+    await goBack('/reminders/3');
+    const strip = document.querySelector('.reminders-page-strip');
+    expect(strip?.textContent?.replaceAll('\u00a0', ' ')).toBe('Not saved: Oil the hinges');
+    // Another address of the reminders begins without it, as always.
+    await goTo('/reminders');
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+  });
+
+  test('a loop that is saved late is told at no other page, though the list is kept', async () => {
+    const answer = holdNext(loopsApi.createLoop);
     await openPage('/loops');
     await typeNewLoop('Heap');
-    await goTo('/reminders');
-    await press(view('Loops'));
-    expect(button('New loop')).toBeDefined();
-    expect(screen.queryByRole('form')).toBeNull();
+    await waitForButton();
+    await press(button('Start loop'));
+    await goBack('/loops');
+    await typeNewLoop('Disks');
+    await tap('/loops/3');
+    const heard = followStatusLine();
+    await answer(ok(loop('9', { name: 'Heap' })));
+    await settle();
+    expect(heard).toEqual([]);
   });
 
   test('the words of an ended login follow the limit for all loops', async () => {
@@ -13582,13 +13860,13 @@ describe('the two views of reminders and loops', () => {
     loopsApi.readLoops.mockResolvedValue(loginEnded);
     await lookAtPage();
     const words = () => within(region('Loops')).getByRole('alert').textContent;
-    expect(words()).toContain('Logging in here drops');
+    expect(words()).toContain('Logging in here drops what you typed. To keep it');
     await waitForButton();
     await press(button('Cancel'));
     expect(words()).toBe('Your login has ended.');
     await waitForButton();
     await press(button('Change'));
-    expect(words()).toContain('Logging in here drops');
+    expect(words()).toContain('Logging in here drops what you typed. To keep it');
     await act(async () => void fireEvent.keyDown(screen.getByRole('form'), { key: 'Escape' }));
     expect(words()).toBe('Your login has ended.');
   });
