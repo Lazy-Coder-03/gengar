@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { loopStep, madeAnswer } from './loop-line-test-answers.ts';
 import { createLoopsApiFake, loop, run, runRow } from './loops-api-fake.ts';
 import {
   chatMeeting,
@@ -13259,5 +13260,65 @@ describe('the way back from a run to its row', () => {
     await wait(50);
 
     expect(document.activeElement).not.toBe(row('7'));
+  });
+});
+
+describe('the links of a loop line in the chat', () => {
+  beforeEach(() => {
+    loopsApi.readLoop.mockResolvedValue(ok(loop('7')));
+    loopsApi.readRuns.mockResolvedValue(ok({ runs: [], hasMore: false }));
+  });
+
+  function chatWithLoops(...toolCalls: ToolCall[]) {
+    api.readChat.mockResolvedValue(ok([message('assistant', 'Yes.', { toolCalls })]));
+  }
+
+  function link(name: string) {
+    return within(messageList()).getByRole('link', { name });
+  }
+
+  test('Show loop opens the loop without loading anew, and what is typed stays', async () => {
+    chatWithLoops(loopStep('make', madeAnswer, { textPosition: 4 }));
+    await openPage('/chats/1');
+    const readsBefore = api.readChat.mock.calls.length;
+    fireEvent.change(field(), { target: { value: 'And at night?' } });
+    await press(link('Show loop'));
+    expect(document.location.pathname).toBe('/loops/7');
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Loop' }));
+    await press(backToChat());
+    expect(document.activeElement).toBe(link('Show loop'));
+    expect(field().value).toBe('And at night?');
+    expect(api.readChat).toHaveBeenCalledTimes(readsBefore);
+  });
+
+  test('Loops of a line that was cut off leads to all of them', async () => {
+    chatWithLoops(loopStep('make', {}, { textPosition: 4, status: 'interrupted', result: null }));
+    await openPage('/chats/1');
+    await press(link('Loops'));
+    expect(document.location.pathname).toBe('/loops');
+  });
+
+  test('a press takes the notice of an ended login away, as any step to a page', async () => {
+    chatWithLoops(loopStep('make', madeAnswer, { textPosition: 4 }));
+    remindersApi.readReminders.mockResolvedValue(loginEnded);
+    const before = await openPage('/chats/1');
+    before.unmount();
+    await openPage('/chats/1');
+    expect(loginNotice()).not.toBeNull();
+    remindersApi.readReminders.mockResolvedValue(remindersList([]));
+    await press(link('Show loop'));
+    await press(backToChat());
+    expect(loginNotice()).toBeNull();
+  });
+
+  test('a press settles a failed archive of the chat, as any step to a page', async () => {
+    chatWithLoops(loopStep('make', madeAnswer, { textPosition: 4 }));
+    api.archiveChat.mockResolvedValue(noConnection);
+    await openPage('/chats/1');
+    await archiveFromBar();
+    expect(ledgeNotice()).toContain('Not archived');
+    await press(link('Show loop'));
+    await press(backToChat());
+    expect(ledgeNotice()).toBeNull();
   });
 });
