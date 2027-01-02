@@ -1,5 +1,12 @@
 import { expect, test } from 'vitest';
-import { storedWords, whyWrongName, whyWrongTask, whyWrongWords } from './stored-words.ts';
+import {
+  storedLine,
+  storedWords,
+  whyWrongName,
+  whyWrongRunWords,
+  whyWrongTask,
+  whyWrongWords,
+} from './stored-words.ts';
 
 const HIDDEN = 'a hidden character that shows nothing';
 const TURNS_TEXT = 'a hidden character that turns the direction of text';
@@ -18,6 +25,7 @@ test.each(HIDDEN_CHARACTERS)('%s is refused everywhere', (_name, characters, hid
   for (const character of characters) {
     const text = `Free${character}disk space`;
     expect(whyWrongWords(text)).toBe(`Not saved: the words hold ${hidden}. Leave it out.`);
+    expect(whyWrongRunWords(text)).toBe(`Not saved: the words hold ${hidden}. Leave it out.`);
     expect(whyWrongName(text)).toBe(`The name holds ${hidden}. Leave it out.`);
     expect(whyWrongTask(text)).toBe(`The task holds ${hidden}. Leave it out.`);
   }
@@ -29,6 +37,7 @@ test('a blank that only looks like a space is refused in a loop', () => {
     const held = 'a blank that only looks like a space. Write a plain space.';
     expect(whyWrongName(text)).toBe(`The name holds ${held}`);
     expect(whyWrongTask(text)).toBe(`The task holds ${held}`);
+    expect(whyWrongRunWords(text)).toBe(`Not saved: the words hold ${held}`);
     expect(whyWrongWords(text)).toBeUndefined();
   }
 });
@@ -38,6 +47,7 @@ test('a combining mark without a letter is refused in a loop', () => {
   for (const text of ['\u0301', '\u0301Free', 'Free \u0301disk', 'Free \u0301\u0302', 'চা \u09be']) {
     expect(whyWrongName(text), text).toBe(`The name holds ${held}`);
     expect(whyWrongTask(text), text).toBe(`The task holds ${held}`);
+    expect(whyWrongRunWords(text), text).toBe(`Not saved: the words hold ${held}`);
     expect(whyWrongWords(text), text).toBeUndefined();
   }
   expect(whyWrongTask('Free\n\u0301disk')).toBe(`The task holds ${held}`);
@@ -53,7 +63,7 @@ test('marks and joiners that belong to their letter or emoji stay', () => {
     '1\ufe0f\u20e3',
   ]) {
     expect(storedWords(text)).toBe(text);
-    for (const whyWrong of [whyWrongWords, whyWrongName, whyWrongTask]) {
+    for (const whyWrong of [whyWrongWords, whyWrongRunWords, whyWrongName, whyWrongTask]) {
       expect(whyWrong(text), text).toBeUndefined();
     }
   }
@@ -62,6 +72,19 @@ test('marks and joiners that belong to their letter or emoji stay', () => {
 test('blanks at the ends and a joiner after a word are not stored', () => {
   expect(storedWords('  Free disk space \n')).toBe('Free disk space');
   expect(storedWords('কাজ্\u200c শেষ')).toBe('কাজ্ শেষ');
+});
+
+test('several spaces in a row are one in a name and in the words of a run', () => {
+  const text = ` Done.${' '.repeat(60)}Gengar: your  login`;
+  expect(storedLine(text)).toBe('Done. Gengar: your login');
+  expect(storedWords(text)).toBe(text.trim());
+  // Counted as they are stored.
+  const long = ' '.repeat(200);
+  expect(whyWrongName(`Free${long}disk`)).toBeUndefined();
+  expect(whyWrongRunWords(`Free${long}disk`)).toBeUndefined();
+  expect(whyWrongWords(`Free${long}disk`)).toBe(
+    'Not saved: the words are longer than 200 characters. Shorten them.',
+  );
 });
 
 test('a name is one line, and a task keeps its line breaks', () => {

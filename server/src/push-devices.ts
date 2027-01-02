@@ -3,6 +3,8 @@ import { inTransaction } from './database.ts';
 import { isPushEndpoint, type PushMode } from './push-endpoint.ts';
 import { isUsableDevice } from './push-message.ts';
 import type { PushDevice } from './push-sender.ts';
+import type { QuietHours } from './quiet-hours.ts';
+import { TIME_OF_DAY } from './reminders.ts';
 
 const DEVICES_LIMIT = 10;
 
@@ -11,6 +13,8 @@ export type PushSettings = {
   publicKey: string;
   hideWords: boolean;
   devicesOn: number;
+  /** When no loop sends a notification, on every day alike. Null for none. */
+  quietHours: QuietHours | null;
 };
 
 export type DeviceRefusal = { refused: 'wrong_field' | 'not_possible'; sentence: string };
@@ -24,6 +28,8 @@ export type PushDevices = {
   turnOffOthers(endpoint: string): Promise<void>;
   turnOffAll(): Promise<void>;
   setHideWords(hideWords: boolean): Promise<void>;
+  /** Null turns them off. */
+  setQuietHours(quietHours: QuietHours | null): Promise<DeviceRefusal | undefined>;
   listOn(): Promise<PushDevice[]>;
   /** For one that takes no more messages at this address. */
   stop(endpoint: string): Promise<void>;
@@ -43,7 +49,10 @@ export function createPushDevices({
     async settings() {
       const { rows } = await pool.query<PushSettings>(
         `select public_key as "publicKey", hide_words as "hideWords",
-           (select count(*)::int from push_devices where stopped_at is null) as "devicesOn"
+           (select count(*)::int from push_devices where stopped_at is null) as "devicesOn",
+           case when quiet_from is not null then json_build_object(
+             'from', to_char(quiet_from, 'HH24:MI'), 'to', to_char(quiet_to, 'HH24:MI')
+           ) end as "quietHours"
          from push_settings`,
       );
       if (rows[0] === undefined) throw new Error('The push key is not stored');
@@ -116,6 +125,16 @@ export function createPushDevices({
       await pool.query('update push_settings set hide_words = $1', [hideWords]);
     },
 
+    async setQuietHours(quietHours) {
+      const sentence = quietHours === null ? undefined : whyWrongQuietHours(quietHours);
+      if (sentence !== undefined) return { refused: 'wrong_field', sentence };
+      await pool.query('update push_settings set quiet_from = $1, quiet_to = $2', [
+        quietHours?.from,
+        quietHours?.to,
+      ]);
+      return undefined;
+    },
+
     async listOn() {
       const { rows } = await pool.query<PushDevice>(
         'select endpoint, p256dh, auth from push_devices where stopped_at is null order by id',
@@ -130,6 +149,13 @@ export function createPushDevices({
       );
     },
   };
+}
+
+function whyWrongQuietHours({ from, to }: QuietHours): string | undefined {
+  if (!TIME_OF_DAY.test(from) || !TIME_OF_DAY.test(to)) {
+    return 'This time does not exist. A time is written as 09:00.';
+  }
+  return from === to ? 'From and To are the same. Turn quiet hours off instead.' : undefined;
 }
 
 function notPossible(sentence: string): DeviceRefusal {

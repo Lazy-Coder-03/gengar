@@ -316,6 +316,15 @@ databaseTest('the last second of the last day', async () => {
   expect((await readLoop(inKolkata)).ended_at).toEqual(new Date('2027-02-01T00:00:00+05:30'));
 });
 
+databaseTest('a limit that gave way untold to the end does not count as told', async () => {
+  const limit = { last_day: '2020-01-31', tell_kind: 'limit', limit_told_for: '2020-01-01' };
+  const untold = await addLoop(limit);
+  const told = await addLoop({ ...limit, told_at: NOW });
+  await tick();
+  expect(await readLoop(untold)).toMatchObject({ tell_kind: 'ended', limit_told_for: null });
+  expect((await readLoop(told)).limit_told_for).not.toBeNull();
+});
+
 databaseTest('a due loop past its last day starts no run', async () => {
   const loopId = await addLoop({ last_day: '2020-01-31' });
   await tick();

@@ -5,7 +5,7 @@ import { inTransaction } from './database.ts';
 import { type LoopMoney, lockMoney, type Reserve } from './loop-money.ts';
 import { LOOP_RUN_TOOL_NAMES } from './loop-run-instructions.ts';
 import { nextRunAfter } from './loop-when.ts';
-import { type StoredWhen, WHEN_COLUMNS, whenOf } from './loops.ts';
+import { LIMIT_TOLD_FOR, type StoredWhen, WHEN_COLUMNS, whenOf } from './loops.ts';
 import { type LoopRun, type ModelChoice, RUN_LIMIT_REACHED, type RunFinish } from './model.ts';
 import { timeInWords } from './reminder-words.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
@@ -473,14 +473,27 @@ export function createLoopRuns({
     if (paused.rowCount === 1) await tell(client, run.loopId, 'paused', run.id);
   }
 
-  /** Once in each month of the credit. `runId` is the run that was cut off, if there was one. */
+  /**
+   * Once in each month of the credit. `runId` is the run that was cut off, if there was one. The loop
+   * keeps the run of words that were not told yet in its place, since the limit can be gone before it
+   * is told. One that has ended goes on in no month, and its end stays what is told.
+   */
   async function noteLimit(client: PoolClient, loopId: string, runId: string | null) {
     const { cycleStart } = cycleAt(now(), credit.cycleDay);
-    const noted = await client.query(
-      'update loops set limit_told_for = $2 where id = $1 and limit_told_for is distinct from $2',
-      [loopId, cycleStart.toISOString().slice(0, 10)],
+    await client.query(
+      `update loops set limit_told_for = $2, tell_kind = 'limit', told_at = null,
+         tell_run_id = coalesce(
+           (
+             select id from loop_runs
+             where id = tell_run_id and tell_kind in ('said', 'limit') and told_at is null
+               and read_at is null and result in ('said', 'no_result')
+           ),
+           $3
+         )
+       where id = $1 and limit_told_for is distinct from $2
+         and ended_at is null and deleted_at is null`,
+      [loopId, cycleStart.toISOString().slice(0, 10), runId],
     );
-    if (noted.rowCount === 1) await tell(client, loopId, 'limit', runId);
   }
 
   async function readRunBefore(loopId: string, runId: string): Promise<RunBefore | undefined> {
@@ -722,11 +735,12 @@ async function limitSentence(
 async function tell(
   client: PoolClient,
   loopId: string,
-  kind: 'said' | 'waits' | 'limit' | 'paused',
-  runId: string | null,
+  kind: 'said' | 'waits' | 'paused',
+  runId: string,
 ): Promise<void> {
   await client.query(
-    `update loops set tell_kind = $2, tell_run_id = $3, told_at = null
+    `update loops set limit_told_for = ${LIMIT_TOLD_FOR}, tell_kind = $2, tell_run_id = $3,
+       told_at = null
      where id = $1 and deleted_at is null`,
     [loopId, kind, runId],
   );

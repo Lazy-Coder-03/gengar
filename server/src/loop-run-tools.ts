@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { errorResult, optional, strictTool, type ToolResult, textResult } from './memory-tools.ts';
 import type { LoopRun } from './model.ts';
 import { errorKind } from './replies.ts';
-import { storedWords, whyWrongWords } from './stored-words.ts';
+import { storedLine, whyWrongRunWords } from './stored-words.ts';
 
 const SOONEST_MINUTES = 15;
 const LATEST_MINUTES = 10_080;
@@ -31,8 +31,8 @@ const finishInput = z.strictObject({
 export function createLoopRunTools(onFinish: LoopRun['onFinish']): McpSdkServerConfigWithInstance {
   async function finish(input: z.output<typeof finishInput>): Promise<ToolResult> {
     // A model sometimes fills a member that it does not need with an empty text.
-    const say = storedWords(input.say ?? '') || undefined;
-    const whyWrong = say && whyWrongWords(say);
+    const say = storedLine(input.say ?? '') || undefined;
+    const whyWrong = say && whyWrongRunWords(say);
     if (whyWrong) return errorResult(whyWrong);
     try {
       await onFinish({ say, nextInMinutes: minutesWithin(input.next_in_minutes) });

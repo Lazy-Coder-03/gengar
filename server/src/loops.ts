@@ -5,7 +5,7 @@ import { firstRunAt, type LoopWhen, type SetTimes, whyWrongWhen } from './loop-w
 import { MODEL_NAMES, type ModelChoice } from './model.ts';
 import { clockAt } from './reminder-calendar.ts';
 import { isRealDay, TIME_ZONE } from './reminders.ts';
-import { storedWords, whyWrongName, whyWrongTask } from './stored-words.ts';
+import { storedLine, storedWords, whyWrongName, whyWrongTask } from './stored-words.ts';
 
 const LOOPS_LIMIT = 50;
 const LONGEST_WAY_IN_DAYS = 365;
@@ -80,6 +80,13 @@ const COLUMNS = `id, name, task, ${WHEN_COLUMNS},
   to_char(last_day, 'YYYY-MM-DD') as "lastDay", next_run_at as "nextRunAt",
   paused_at as "pausedAt", pause_reason as "pauseReason", ended_at as "endedAt",
   deleted_at as "deletedAt", version, made_beside_other_text as "madeBesideOtherText"`;
+
+/**
+ * For what is written in the place of `tell_kind`. A limit that gives way before it was told does not
+ * count as told in its month, so that the next one reached is.
+ */
+export const LIMIT_TOLD_FOR =
+  "case when tell_kind = 'limit' and told_at is null then null else limit_told_for end";
 
 const UNKNOWN: LoopRefusal = { refused: 'unknown_loop', sentence: 'This loop does not exist.' };
 const NEVER_RUNS: LoopRefusal = {
@@ -222,7 +229,8 @@ export function createLoops({
         if (kept.deletedAt !== null) return kept;
         return writeOne(
           client,
-          'update loops set deleted_at = $2, tell_kind = null where id = $1',
+          `update loops set deleted_at = $2, limit_told_for = ${LIMIT_TOLD_FOR}, tell_kind = null
+           where id = $1`,
           [id, now()],
         );
       });
@@ -281,7 +289,7 @@ function rewrite(client: PoolClient, id: string, wish: LoopWish, nextRunAt: Date
 
 /** For `name`, `task`, `model`, `month_limit_usd` and `last_day`. */
 function fieldValues({ name, task, model, monthLimitUsd, lastDay }: LoopWish): unknown[] {
-  return [storedWords(name), storedWords(task), model, monthLimitUsd, lastDay];
+  return [storedLine(name), storedWords(task), model, monthLimitUsd, lastDay];
 }
 
 /** For `when_kind`, `interval_minutes`, `time_of_day`, `repeat`, `week_days` and `month_day`. */

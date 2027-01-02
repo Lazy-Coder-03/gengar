@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import { inTransaction } from './database.ts';
 import { lockMoney } from './loop-money.ts';
 import type { LoopRuns } from './loop-runs.ts';
+import { LIMIT_TOLD_FOR } from './loops.ts';
 import { errorKind, type LeftoverReplies, type Replies } from './replies.ts';
 import type { SessionFiles } from './session-files.ts';
 
@@ -144,7 +145,8 @@ async function endPastLastDay(pool: Pool, now: Date): Promise<void> {
   await inTransaction(pool, async (client) => {
     await lockMoney(client);
     await client.query(
-      `update loops set ended_at = $1, tell_kind = 'ended', tell_run_id = null, told_at = null
+      `update loops set ended_at = $1, limit_told_for = ${LIMIT_TOLD_FOR}, tell_kind = 'ended',
+         tell_run_id = null, told_at = null
        where id in (
          select id from loops
          where ended_at is null and deleted_at is null

@@ -645,3 +645,33 @@ databaseTest('a list of 50 loops with 4,000 runs each', { timeout: 120_000 }, as
   }
   expect((await one(loops[0]?.id ?? '')).totalLine).toBe('$4.00');
 });
+
+databaseTest('reading the words under a limit leaves the limit to be told', async () => {
+  const loopId = await addLoop('Free disk space');
+  const said = await addRun(loopId, { result: 'said', words: 'Disk C is nearly full' });
+  const cut = await addRun(loopId, { result: 'limit' });
+  const note = (runId: string) =>
+    pool.query("update loops set tell_kind = 'limit', tell_run_id = $1", [runId]);
+  const readKind = async () => (await pool.query('select tell_kind from loops')).rows[0].tell_kind;
+  await note(said.runId);
+  expect(await views.markRead(loopId, said.runId)).toBeUndefined();
+  expect(await readKind()).toBe('limit');
+  // The page of the run that was cut off names the limit.
+  for (const runId of [cut.runId, said.runId]) {
+    await note(runId);
+    expect(await views.markRead(loopId, cut.runId)).toBeUndefined();
+    expect(await readKind()).toBeNull();
+  }
+
+  // What was said before it is unread, so it is still to be told.
+  await pool.query('update loop_runs set read_at = null');
+  await note(said.runId);
+  await views.markRead(loopId, cut.runId);
+  expect(await readKind()).toBe('said');
+
+  // An older run that was cut off names an older limit.
+  const newer = await addRun(loopId, { result: 'said', words: 'Disk D is nearly full' });
+  await note(newer.runId);
+  await views.markRead(loopId, cut.runId);
+  expect(await readKind()).toBe('limit');
+});

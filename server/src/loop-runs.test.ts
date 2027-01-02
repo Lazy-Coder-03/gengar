@@ -1044,6 +1044,108 @@ databaseTest('cut at the budget is a limit, not a failure', async () => {
   expect((await readLoop(loopId)).tell_kind).toBeNull();
 });
 
+const refuseAtLimit = async (loopId: string) =>
+  expect(await loopRuns.start(loopId, storeReply)).toEqual({ refused: 'own' });
+
+databaseTest('a limit keeps the run whose words were not told yet', async () => {
+  for (const finish of [ownWords, undefined]) {
+    const refused = await addLoop();
+    const said = await runOnce(refused, { finish });
+    await spend(refused, 5);
+    await refuseAtLimit(refused);
+    const noted = { tell_kind: 'limit', told_at: null };
+    expect(await readLoop(refused)).toMatchObject({ ...noted, tell_run_id: said.id });
+    // Also over the limit of the month before, which was not told either.
+    await pool.query("update loops set limit_told_for = '2020-01-01'");
+    await refuseAtLimit(refused);
+    expect(await readLoop(refused)).toMatchObject({ ...noted, tell_run_id: said.id });
+
+    const cut = await addLoop();
+    const before = await runOnce(cut, { finish });
+    await runOnce(cut, cutAtBudget);
+    expect(await readLoop(cut)).toMatchObject({ ...noted, tell_run_id: before.id });
+  }
+});
+
+databaseTest.each([
+  ['told', 'update loops set told_at = now()'],
+  ['read', 'update loop_runs set read_at = now()'],
+])('a limit keeps no run whose words were %s already', async (_name, statement) => {
+  const refused = await addLoop();
+  await runOnce(refused, { finish: ownWords });
+  const cut = await addLoop();
+  await runOnce(cut, { finish: ownWords });
+  await pool.query(statement);
+  await spend(refused, 5);
+  await refuseAtLimit(refused);
+  expect(await readLoop(refused)).toMatchObject({ tell_kind: 'limit', tell_run_id: null });
+  const { id } = await runOnce(cut, cutAtBudget);
+  expect(await readLoop(cut)).toMatchObject({ tell_kind: 'limit', tell_run_id: id });
+});
+
+databaseTest.each<[string, (loopId: string) => Promise<unknown>, string]>([
+  ['words', (loopId) => runOnce(loopId, { finish: ownWords }), 'said'],
+  [
+    'a command that waits',
+    async (loopId) => {
+      const { chat_id: chatId } = await startRun(loopId);
+      await addWaitingCommand(chatId);
+      await endReply(chatId);
+      await settle(chatId);
+    },
+    'waits',
+  ],
+])(
+  'a limit that gave way untold to %s is noted when it is reached again',
+  async (_name, act, kind) => {
+    for (const isTold of [false, true]) {
+      const loopId = await addLoop();
+      await spend(loopId, 5);
+      await refuseAtLimit(loopId);
+      if (isTold) await changeLoop(loopId, 'told_at', NOW);
+      await changeLoop(loopId, 'month_limit_usd', 6);
+      await act(loopId);
+      const row = await readLoop(loopId);
+      expect(row.tell_kind).toBe(kind);
+      expect(row.limit_told_for === null, `told: ${isTold}`).toBe(!isTold);
+    }
+  },
+);
+
+databaseTest('a loop deleted and set again tells its limit, and no words from before', async () => {
+  const loops = createLoops({ pool, now: () => clock, creditSizeUsd: CREDIT.sizeUsd });
+  const loopId = await addLoop({ last_day: '2027-12-31' });
+  await runOnce(loopId, { finish: ownWords });
+  await loops.delete(loopId);
+  // As Set again leaves it.
+  await changeLoop(loopId, 'deleted_at', null);
+  await spend(loopId, 5);
+  await refuseAtLimit(loopId);
+  expect(await readLoop(loopId)).toMatchObject({ tell_kind: 'limit', tell_run_id: null });
+  await loops.delete(loopId);
+  await changeLoop(loopId, 'deleted_at', null);
+  await refuseAtLimit(loopId);
+  expect(await readLoop(loopId)).toMatchObject({ tell_kind: 'limit', told_at: null });
+});
+
+databaseTest('a loop that has ended notes no limit', async () => {
+  const loopId = await addLoop();
+  const { chat_id: chatId } = await startRun(loopId);
+  await pool.query(
+    "update loops set ended_at = $1, tell_kind = 'ended', tell_run_id = null, told_at = $1",
+    [NOW],
+  );
+  await endReply(chatId, cutAtBudget);
+  await settle(chatId);
+  expect((await readRun(loopId)).result).toBe('limit');
+  expect(await readLoop(loopId)).toMatchObject({
+    tell_kind: 'ended',
+    tell_run_id: null,
+    told_at: NOW,
+    limit_told_for: null,
+  });
+});
+
 databaseTest('three at the limit do not pause', async () => {
   const loopId = await addLoop({ failed_in_a_row: 2 });
   for (let round = 0; round < 3; round += 1) await runOnce(loopId, cutAtBudget);
