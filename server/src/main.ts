@@ -225,6 +225,7 @@ const replies = createReplies({
   loopRuns,
   onReplyDone: titles.add,
 });
+const loopViews = createLoopViews({ pool, credit: creditSettings, now: () => new Date() });
 const explanations = createExplanations({ store, ...agent, credit });
 const sessionFiles = createSessionFiles({ store, configDirectory: agent.configDirectory });
 addChatRoutes(app, {
@@ -246,7 +247,7 @@ addChatRoutes(app, {
   loopRuns,
   loops: {
     loops: createLoops({ pool, now: () => new Date(), creditSizeUsd: creditSettings.sizeUsd }),
-    views: createLoopViews({ pool, credit: creditSettings, now: () => new Date() }),
+    views: loopViews,
     money: loopMoney,
     runs: loopRuns,
   },
@@ -263,16 +264,17 @@ await applyMigrations(migrationPool);
 await migrationPool.end();
 // Makes the pair on the first start, since a browser asks for its public key to become a device.
 const pushKey = await createPushKey({ pool }).read();
+const pushSender = createPushSender({
+  key: pushKey,
+  publicAddress: origin,
+  mode: pushMode,
+  now: () => new Date(),
+});
 const reminderSchedule = createReminderSchedule({
   pool,
   now: () => new Date(),
   devices: pushDevices,
-  sender: createPushSender({
-    key: pushKey,
-    publicAddress: origin,
-    mode: pushMode,
-    now: () => new Date(),
-  }),
+  sender: pushSender,
   publicAddress: origin,
 });
 const loopSchedule = createLoopSchedule({
@@ -283,6 +285,12 @@ const loopSchedule = createLoopSchedule({
   startReply: (message) => replies.start({ ...message, refusal: agent.whyAgentCannotSend() }),
   sessionFiles,
   now: () => new Date(),
+  telling: {
+    devices: pushDevices,
+    sender: pushSender,
+    views: loopViews,
+    publicAddress: origin,
+  },
 });
 // No reply survives a restart, so one still marked running was cut off.
 await store.markRunningRepliesInterrupted();
