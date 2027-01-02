@@ -8,20 +8,24 @@ import {
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import type { FormStep } from './chat-address.ts';
 import { LoadFailure, SkeletonRows } from './chat-list-rows.tsx';
 import { useDroppedFiles } from './dropped-files.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
+import { LoopForm } from './loop-form.tsx';
+import { hasEnded } from './loop-form-fields.ts';
 import { LoopRunsList } from './loop-runs-list.tsx';
 import type { Loop, LoopsApi } from './loops-types.ts';
 import { MemoryText } from './memory-text.tsx';
 import { modelName } from './model-choice.ts';
 import {
+  ActsUnderTask,
   Failure,
   type LoopActs,
-  PauseAndDelete,
   StopButton,
   useLoopActs,
 } from './one-loop-acts.tsx';
+import { useLoopEdit } from './one-loop-edit.tsx';
 import { useOneLoop } from './one-loop-read.ts';
 import {
   type LoopVisit,
@@ -51,6 +55,9 @@ type OneLoopProps = StatusLineWords & {
   hasLoginEnded: boolean;
   // Outlives this page, for the way back from a run.
   visit: RefObject<LoopVisit | undefined>;
+  /** While the form is open, a new login would drop what was typed. */
+  noteForm(isOpen: boolean): void;
+  formStep: FormStep;
   onLoginEnded(): void;
   onOpenLoops(): void;
   onOpenRun(runId: string): void;
@@ -75,6 +82,15 @@ export function OneLoop(props: OneLoopProps) {
     readAgain: read.readAgain,
     onDeleted: showStateLine,
   });
+  const edit = useLoopEdit({
+    regionRef,
+    say,
+    takeBack,
+    noteForm: props.noteForm,
+    formStep: props.formStep,
+    noteChanged: read.noteChanged,
+    readAgain: read.readAgain,
+  });
   const [isTaskAskedWhole, setIsTaskAskedWhole] = useState(leftVisit?.isTaskWhole === true);
   useKeepPage(wayBack, runs, isTaskAskedWhole);
   useBringBack(wayBack, leftVisit, loop !== undefined && runs !== undefined);
@@ -84,7 +100,7 @@ export function OneLoop(props: OneLoopProps) {
   useDroppedFiles(undefined);
   useTellWhenWaitingBegins(loop, { say, takeBack });
   const refusePressTooSoon = useRestAfterMove(regionRef);
-  const wentToTopAt = useRef(Number.NEGATIVE_INFINITY);
+  const jumpedAt = useRef(Number.NEGATIVE_INFINITY);
 
   const isLoginEnded = hasLoginEnded || problem === 'login-ended' || runsProblem === 'login-ended';
 
@@ -112,15 +128,20 @@ export function OneLoop(props: OneLoopProps) {
     const { top, bottom } = line.getBoundingClientRect();
     if (top >= seen.top && bottom <= seen.bottom) return;
     region.scrollTop = 0;
-    wentToTopAt.current = performance.now();
+    jumpedAt.current = performance.now();
   }
 
-  // The rest after a move counts places in the page's contents, which a jump to the top leaves as
-  // they are, though it brings other buttons under the finger.
-  function refuseSecondTap(event: MouseEvent) {
-    if (!isPressTooSoonAfter(wentToTopAt.current)) return refusePressTooSoon(event);
-    event.preventDefault();
-    event.stopPropagation();
+  function refusePressAfterMoveOrJump(event: MouseEvent) {
+    // The form itself holds its buttons back, and knows what moves them.
+    if (edit.form) return;
+    // A jump to the top brings other buttons under the finger, though each keeps its place in the
+    // contents of the page, which is what the rest after a move counts.
+    if (isPressTooSoonAfter(jumpedAt.current)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    refusePressTooSoon(event);
   }
 
   function tryRunsAgain() {
@@ -171,32 +192,47 @@ export function OneLoop(props: OneLoopProps) {
       role="group"
       aria-label="Loop"
       tabIndex={-1}
-      onClickCapture={refuseSecondTap}
+      onClickCapture={refusePressAfterMoveOrJump}
     >
-      <div className="one-memory one-loop">
-        <button ref={allRef} type="button" className="one-memory-all" onClick={props.onOpenLoops}>
-          All loops
-        </button>
-        {loop ? (
-          <>
-            {isLoginEnded && !isReloading && <LoginEndedLine />}
-            <LoadedLoop
-              loop={loop}
-              acts={acts}
-              onOpenRun={openRun}
-              isTaskAskedWhole={isTaskAskedWhole}
-              onShowAllOfTask={() => setIsTaskAskedWhole(true)}
-            />
-            <PauseAndDelete loop={loop} acts={acts} />
-            <h2 ref={runsHeadingRef} className="one-memory-heading" tabIndex={-1}>
-              Runs
-            </h2>
-            {runsOf(loop)}
-          </>
-        ) : (
-          whyNotShown()
-        )}
-      </div>
+      {edit.form ? (
+        <div className="all-memories">
+          <LoopForm
+            loop={edit.form.loop}
+            api={props.api}
+            hasLoginEnded={isLoginEnded}
+            readAgain={read.readAgain}
+            onSaved={edit.showSaved}
+            onSavedAfterLeaving={edit.noteSavedLate}
+            onFailedAfterLeaving={edit.noteFailedLate}
+            onCancel={edit.cancel}
+          />
+        </div>
+      ) : (
+        <div className="one-memory one-loop">
+          <button ref={allRef} type="button" className="one-memory-all" onClick={props.onOpenLoops}>
+            All loops
+          </button>
+          {loop ? (
+            <>
+              {isLoginEnded && !isReloading && <LoginEndedLine />}
+              <LoadedLoop
+                loop={loop}
+                acts={acts}
+                onOpenRun={openRun}
+                isTaskAskedWhole={isTaskAskedWhole}
+                onShowAllOfTask={() => setIsTaskAskedWhole(true)}
+              />
+              <ActsUnderTask loop={loop} acts={acts} edit={edit} />
+              <h2 ref={runsHeadingRef} className="one-memory-heading" tabIndex={-1}>
+                Runs
+              </h2>
+              {runsOf(loop)}
+            </>
+          ) : (
+            whyNotShown()
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -241,10 +277,9 @@ type LoadedLoopProps = StateProps & { isTaskAskedWhole: boolean; onShowAllOfTask
 function LoadedLoop(props: LoadedLoopProps) {
   const { loop, acts, onOpenRun } = props;
   const { saidLast } = loop;
-  // A deleted or ended loop has no Resume, though it keeps why it was paused.
-  const isOver = loop.state === 'deleted' || loop.state === 'ended';
   // Until a save of the form or a chat has confirmed the words.
-  const isWarned = !isOver && loop.pauseReason === 'other_text' && loop.madeBesideOtherText;
+  // One that has ended has no Resume, though it keeps why it was paused.
+  const isWarned = !hasEnded(loop) && loop.pauseReason === 'other_text' && loop.madeBesideOtherText;
   return (
     <>
       <h2 className="one-memory-text">

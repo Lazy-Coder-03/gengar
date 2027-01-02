@@ -261,11 +261,12 @@ export function App(props: AppProps) {
   const [openSheet, setOpenSheet] = useState<OpenSheet>();
   const [memoriesVisits] = useState(createVisits);
   const holdsTypedText = () => memoriesVisits.keptTexts.size > 0;
-  const isReminderFormOpen = useRef(false);
-  const noteReminderForm = useCallback((isOpen: boolean) => {
-    isReminderFormOpen.current = isOpen;
+  // Of a reminder or of a loop.
+  const isFormOpen = useRef(false);
+  const noteForm = useCallback((isOpen: boolean) => {
+    isFormOpen.current = isOpen;
   }, []);
-  const login = useEndedLogin(holdsTypedText, isReminderFormOpen, () => {
+  const login = useEndedLogin(holdsTypedText, isFormOpen, () => {
     setAskedChange(undefined);
     setAskedAct(undefined);
     // The notice in the message box says what the sheet cannot, and the sheet would cover it.
@@ -1400,7 +1401,7 @@ export function App(props: AppProps) {
             />
           </HoldsTypedText>
         ) : remindersPlace ? (
-          <HoldsTypedText value={() => holdsTypedText() || isReminderFormOpen.current}>
+          <HoldsTypedText value={() => holdsTypedText() || isFormOpen.current}>
             <RemindersPage
               place={remindersPlace}
               api={remindersApi}
@@ -1415,7 +1416,7 @@ export function App(props: AppProps) {
               readAfterChange={reminders.readAfterChange}
               say={statusLine.say}
               takeBack={statusLine.takeBack}
-              noteForm={noteReminderForm}
+              noteForm={noteForm}
               formStep={address.formStep}
             />
           </HoldsTypedText>
@@ -1428,6 +1429,8 @@ export function App(props: AppProps) {
               isReloading={login.isReloading}
               hasLoginEnded={login.notice !== undefined}
               visit={loopVisit}
+              noteForm={noteForm}
+              formStep={address.formStep}
               say={statusLine.say}
               takeBack={statusLine.takeBack}
               onLoginEnded={login.handleEnded}
@@ -1823,7 +1826,7 @@ function forgetsWhatIsUndone(api: Api, visits: Visits): Api {
  */
 function useEndedLogin(
   holdsTypedText: () => boolean,
-  isReminderFormOpen: RefObject<boolean>, // which says itself what a new login would drop
+  isFormOpen: RefObject<boolean>, // which says itself what a new login would drop
   onEnded: () => void,
 ) {
   const [state, setState] = useState<'unknown' | 'reloading' | 'ended'>('unknown');
@@ -1833,7 +1836,7 @@ function useEndedLogin(
   function handleEnded() {
     if (isReloading.current) return;
     onEnded();
-    const isTextAtRisk = holdsTypedText() || isReminderFormOpen.current;
+    const isTextAtRisk = holdsTypedText() || isFormOpen.current;
     isReloading.current = !isTextAtRisk && reloadOnceForLogin();
     setState(isReloading.current ? 'reloading' : 'ended');
   }

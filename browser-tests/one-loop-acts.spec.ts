@@ -175,11 +175,11 @@ const WIDTHS = [
 
 test('offers by state', async ({ page }) => {
   const states: [object, string[]][] = [
-    [comingUp, ['Pause', 'Delete']],
-    [running, ['Stop', 'Show run', 'Pause', 'Delete']],
-    [paused, ['Resume', 'Delete']],
-    [{ ...comingUp, state: 'ended', stateLine: 'Ended' }, ['Delete']],
-    [deleted, []],
+    [comingUp, ['Edit', 'Pause', 'Delete']],
+    [running, ['Stop', 'Show run', 'Edit', 'Pause', 'Delete']],
+    [paused, ['Edit', 'Resume', 'Delete']],
+    [{ ...comingUp, state: 'ended', stateLine: 'Ended' }, ['Set again', 'Delete']],
+    [deleted, ['Set again']],
   ];
   const server = await answerLoop(page, comingUp);
   await page.goto(LOOP);
@@ -212,6 +212,7 @@ test('offers by state', async ({ page }) => {
     /^Stop, /,
     'Show run',
     'Show all of it',
+    'Edit',
     'Pause',
     'Delete',
   ] as const) {

@@ -75,6 +75,8 @@ function page({ loopId = '3', hasLoginEnded = false, isReloading = false }: Prop
         isReloading={isReloading}
         hasLoginEnded={hasLoginEnded}
         visit={visit}
+        noteForm={() => {}}
+        formStep={{ add: () => {}, leave: () => {} }}
         onLoginEnded={onLoginEnded}
         say={say}
         takeBack={takeBack}
@@ -555,17 +557,17 @@ function names() {
 
 test('each state offers its acts', async () => {
   const states: [Partial<Loop>, string[]][] = [
-    [{}, ['Pause', 'Delete']],
-    [{ state: 'due' }, ['Pause', 'Delete']],
-    [{ state: 'at_limit' }, ['Pause', 'Delete']],
-    [{ state: 'waiting', waitingRunId: '9' }, ['Show command', 'Pause', 'Delete']],
-    [running, ['Stop', 'Show run', 'Pause', 'Delete']],
-    [{ ...running, pauseReason: 'owner' }, ['Stop', 'Show run', 'Resume', 'Delete']],
-    [paused, ['Resume', 'Delete']],
-    [{ state: 'ended' }, ['Delete']],
+    [{}, ['Edit', 'Pause', 'Delete']],
+    [{ state: 'due' }, ['Edit', 'Pause', 'Delete']],
+    [{ state: 'at_limit' }, ['Edit', 'Pause', 'Delete']],
+    [{ state: 'waiting', waitingRunId: '9' }, ['Show command', 'Edit', 'Pause', 'Delete']],
+    [running, ['Stop', 'Show run', 'Edit', 'Pause', 'Delete']],
+    [{ ...running, pauseReason: 'owner' }, ['Stop', 'Show run', 'Edit', 'Resume', 'Delete']],
+    [paused, ['Edit', 'Resume', 'Delete']],
+    [{ state: 'ended' }, ['Set again', 'Delete']],
     // A paused loop that ended has no Resume.
-    [{ state: 'ended', pauseReason: 'owner' }, ['Delete']],
-    [{ state: 'deleted' }, []],
+    [{ state: 'ended', pauseReason: 'owner' }, ['Set again', 'Delete']],
+    [{ state: 'deleted' }, ['Set again']],
   ];
   for (const [changes, offered] of states) {
     api.readLoop.mockResolvedValue(ok(loop('3', changes)));
@@ -649,6 +651,36 @@ test('not saved: the words go with the button that they name', async () => {
   api.readLoop.mockResolvedValue(ok(loop('3')));
   await later(60_000);
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('not saved: words that are out of date keep their room while the next press waits', async () => {
+  await open();
+  await press('Pause');
+  const remove = held<Loop>();
+  api.deleteLoop.mockReturnValue(remove.answer);
+  await press('Delete');
+  // The read shows that the first press was saved after all.
+  api.readLoop.mockResolvedValue(ok(loop('3', paused)));
+  await later(60_000);
+  expect(button('Resume')).toBeDefined();
+  expect(screen.getByText('Not saved. Press Pause to try again.').parentElement).toMatchObject({
+    dataset: { waiting: 'true' },
+  });
+
+  await remove.give(ok(loop('3', paused)));
+  expect(screen.queryByText(/Not saved/)).toBeNull();
+});
+
+test('not saved: words that are still true stay after the next read', async () => {
+  await open();
+  await press('Pause');
+  await later(60_000);
+  expect(screen.getByRole('alert').textContent).toBe('Not saved. Press Pause to try again.');
+
+  // Once the loop offers Pause no more, they go.
+  api.readLoop.mockResolvedValue(ok(loop('3', paused)));
+  await later(60_000);
+  expect(screen.queryByText(/Not saved/)).toBeNull();
 });
 
 test('not saved: after the login has ended nothing more is read', async () => {
