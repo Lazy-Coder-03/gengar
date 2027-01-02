@@ -14,6 +14,9 @@ function page(props: Partial<ComponentProps<typeof RemindersPage>> = {}) {
   return (
     <StrictMode>
       <RemindersPage
+        isInSight={true}
+        isSwitched={false}
+        onOpenView={() => {}}
         place={place}
         api={createRemindersApiFake()}
         isReloading={false}

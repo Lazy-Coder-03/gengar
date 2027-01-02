@@ -2,14 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useReadAtEachLook } from './loaded-chats.ts';
 import type { Loop, LoopsApi, RunsList } from './loops-types.ts';
 import type { Answer, Failure } from './types.ts';
+import { useWaitBetweenReads } from './use-loops-wait.ts';
 
 // The server's own sentence.
 const GONE_SENTENCE = 'This loop does not exist.';
-const MILLISECONDS_BETWEEN_READS = 60_000;
-const MILLISECONDS_BETWEEN_READS_WHILE_IT_CHANGES = 5_000;
-// The server looks for loops that are due every 15 seconds. One that has not started after four such
-// looks waits for something longer, such as the run of another loop.
-const MILLISECONDS_UNTIL_IT_IS_DUE_FOR_LONG = 60_000;
 
 type LoopRead = {
   loop?: Loop; // stays when a later read fails
@@ -20,16 +16,23 @@ type LoopRead = {
 
 /**
  * One loop and its runs: read on arrival, at each look, and once a minute while the page is in front,
- * or every 5 seconds while it runs and in the first minute that it is due. After the page was left an answer changes nothing.
+ * or every 5 seconds while it runs and in the first minute that it is due. After the page was left an
+ * answer changes nothing. Out of sight nothing is read, and the next arrival is as the first.
  */
 export function useOneLoop(
   api: LoopsApi,
   loopId: string,
+  isInSight: boolean,
   hasLoginEnded: boolean,
   onLoginEnded: () => void,
   keptRuns?: RunsList, // from before a run of this loop was opened
 ) {
   const [read, setRead] = useState<LoopRead>({ runs: keptRuns });
+  const [wasInSight, setWasInSight] = useState(isInSight);
+  if (wasInSight !== isInSight) {
+    setWasInSight(isInSight);
+    setRead({ runs: keptRuns });
+  }
   const newestRead = useRef(0);
   const readsUnderWay = useRef(0);
   // Kept apart from the reads, so that a new callback does not start a new one.
@@ -51,26 +54,27 @@ export function useOneLoop(
   }, [api, loopId]);
 
   useEffect(() => {
+    if (!isInSight) return;
     void readBoth();
     return () => {
       newestRead.current += 1;
     };
-  }, [readBoth]);
+  }, [readBoth, isInSight]);
 
-  useReadAtEachLook(readBoth);
+  const readAtLook = useCallback(() => {
+    if (isInSight) void readBoth();
+  }, [readBoth, isInSight]);
+  useReadAtEachLook(readAtLook);
 
   const { loop, problem, runsProblem } = read;
   // Until the login is back every read is refused, and the next look at the page finds that out.
   const isOver =
+    !isInSight ||
     hasLoginEnded ||
     problem === 'gone' ||
     problem === 'login-ended' ||
     runsProblem === 'login-ended';
-  const startsSoon = useStartsSoon(loop?.state === 'due');
-  const wait =
-    loop?.state === 'running' || startsSoon
-      ? MILLISECONDS_BETWEEN_READS_WHILE_IT_CHANGES
-      : MILLISECONDS_BETWEEN_READS;
+  const wait = useWaitBetweenReads(loop ? [loop] : []);
   useEffect(() => {
     if (isOver) return;
     const timer = setInterval(() => {
@@ -95,20 +99,6 @@ export function useOneLoop(
 
   const older = useOlderRuns(api, loopId, read.runs, setRead, loginEndedRef);
   return { ...read, retry, noteChanged, readAgain: readBoth, ...older };
-}
-
-/** Whether the run of a loop that is due can be expected to start from one moment to the next. */
-function useStartsSoon(isDue: boolean): boolean {
-  const [isDueForLong, setIsDueForLong] = useState(false);
-  useEffect(() => {
-    if (!isDue) return;
-    const timer = setTimeout(() => setIsDueForLong(true), MILLISECONDS_UNTIL_IT_IS_DUE_FOR_LONG);
-    return () => {
-      clearTimeout(timer);
-      setIsDueForLong(false);
-    };
-  }, [isDue]);
-  return isDue && !isDueForLong;
 }
 
 /** The runs before the last one that is shown, asked for by a press. */

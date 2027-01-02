@@ -8,14 +8,14 @@ import {
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
-import type { FormStep } from './chat-address.ts';
+import type { FormStep, LoopsPlace, RemindersPlace } from './chat-address.ts';
 import { LoadFailure, SkeletonRows } from './chat-list-rows.tsx';
 import { useDroppedFiles } from './dropped-files.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import { LoopForm } from './loop-form.tsx';
 import { hasEnded } from './loop-form-fields.ts';
 import { LoopRunsList } from './loop-runs-list.tsx';
-import type { Loop, LoopsApi } from './loops-types.ts';
+import type { Loop, LoopsApi, RunRow } from './loops-types.ts';
 import { MemoryText } from './memory-text.tsx';
 import { modelName } from './model-choice.ts';
 import {
@@ -36,6 +36,7 @@ import {
 } from './one-loop-visit.ts';
 import type { StatusLineWords } from './one-memory.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
+import { useSayInSight } from './reminders-page-say-in-sight.ts';
 import { useRestAfterMove } from './use-rest-after-move.ts';
 // The page has the build of one memory, in what scrolls on the memories page.
 import './memories-page.css';
@@ -49,14 +50,18 @@ const LOADING_WORDS = 'Loading the loop';
 type OneLoopProps = StatusLineWords & {
   // Another loop gets a key of its own, so that nothing of this one is left.
   loopId: string;
+  // A new object at each step of the browser's history. Out of sight that of the page on show.
+  place: LoopsPlace | RemindersPlace;
+  // Else the page is there alone for its form, which a step to another place has laid aside.
+  isInSight: boolean;
   api: LoopsApi;
   // While the page loads anew for a login, no failure is told.
   isReloading: boolean;
   hasLoginEnded: boolean;
   // Outlives this page, for the way back from a run.
   visit: RefObject<LoopVisit | undefined>;
-  /** While the form is open, a new login would drop what was typed. */
-  noteForm(isOpen: boolean): void;
+  /** While the form is open, also laid aside, a new login would drop what was typed. */
+  noteForm(isOpen: boolean, loopId: string): void;
   formStep: FormStep;
   onLoginEnded(): void;
   onOpenLoops(): void;
@@ -65,14 +70,23 @@ type OneLoopProps = StatusLineWords & {
 
 /** What stands under the bar at the address of one loop. */
 export function OneLoop(props: OneLoopProps) {
-  const { loopId, isReloading, hasLoginEnded, say, takeBack } = props;
+  const { loopId, isInSight, isReloading, hasLoginEnded, takeBack } = props;
+  const say = useSayInSight(isInSight, props);
   const regionRef = useRef<HTMLDivElement>(null);
   const wayBack = { loopId, visit: props.visit, regionRef };
-  const leftVisit = useKeptVisit(wayBack);
-  const read = useOneLoop(props.api, loopId, hasLoginEnded, props.onLoginEnded, leftVisit?.runs);
+  const leftVisit = useKeptVisit(wayBack, isInSight);
+  const read = useOneLoop(
+    props.api,
+    loopId,
+    isInSight,
+    hasLoginEnded,
+    props.onLoginEnded,
+    leftVisit?.runs,
+  );
   const { loop, problem, runs, runsProblem } = read;
   const acts = useLoopActs({
     loopId,
+    isInSight,
     api: props.api,
     loop,
     say,
@@ -83,6 +97,10 @@ export function OneLoop(props: OneLoopProps) {
     onDeleted: showStateLine,
   });
   const edit = useLoopEdit({
+    loopId,
+    place: props.place,
+    loop,
+    isGone: problem === 'gone',
     regionRef,
     say,
     takeBack,
@@ -92,7 +110,7 @@ export function OneLoop(props: OneLoopProps) {
     readAgain: read.readAgain,
   });
   const [isTaskAskedWhole, setIsTaskAskedWhole] = useState(leftVisit?.isTaskWhole === true);
-  useKeepPage(wayBack, runs, isTaskAskedWhole);
+  useKeepPage(wayBack, isInSight ? runs : undefined, isTaskAskedWhole);
   useBringBack(wayBack, leftVisit, loop !== undefined && runs !== undefined);
   const allRef = useRef<HTMLButtonElement>(null);
   const runsHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -104,12 +122,14 @@ export function OneLoop(props: OneLoopProps) {
 
   const isLoginEnded = hasLoginEnded || problem === 'login-ended' || runsProblem === 'login-ended';
 
-  // A read can take away the button that had the focus.
+  // A read can take away the button that had the focus, and a tap on a notification of this loop hides
+  // the form with its field, from which a browser takes the focus only a frame later.
   // biome-ignore lint/correctness/useExhaustiveDependencies: looked at as what is shown changes
   useEffect(() => {
-    if (document.activeElement !== document.body) return;
+    const { activeElement } = document;
+    if (activeElement !== document.body && !activeElement?.closest('[hidden]')) return;
     regionRef.current?.focus({ preventScroll: true, focusVisible: false });
-  }, [loop?.state, runsProblem, isLoginEnded]);
+  }, [loop?.state, runsProblem, isLoginEnded, props.place]);
 
   function tryAgain() {
     // Try again leaves while the loop loads, and would take the focus with it. On the way back from a
@@ -133,7 +153,7 @@ export function OneLoop(props: OneLoopProps) {
 
   function refusePressAfterMoveOrJump(event: MouseEvent) {
     // The form itself holds its buttons back, and knows what moves them.
-    if (edit.form) return;
+    if (edit.isInSight) return;
     // A jump to the top brings other buttons under the finger, though each keeps its place in the
     // contents of the page, which is what the rest after a move counts.
     if (isPressTooSoonAfter(jumpedAt.current)) {
@@ -192,12 +212,15 @@ export function OneLoop(props: OneLoopProps) {
       role="group"
       aria-label="Loop"
       tabIndex={-1}
+      hidden={!isInSight}
       onClickCapture={refusePressAfterMoveOrJump}
     >
-      {edit.form ? (
-        <div className="all-memories">
+      {edit.form && (
+        <div className="all-memories" hidden={!edit.isInSight}>
           <LoopForm
             loop={edit.form.loop}
+            loopNow={loop}
+            onTouched={edit.noteTouched}
             api={props.api}
             hasLoginEnded={isLoginEnded}
             readAgain={read.readAgain}
@@ -207,7 +230,8 @@ export function OneLoop(props: OneLoopProps) {
             onCancel={edit.cancel}
           />
         </div>
-      ) : (
+      )}
+      {isInSight && !edit.isInSight && (
         <div className="one-memory one-loop">
           <button ref={allRef} type="button" className="one-memory-all" onClick={props.onOpenLoops}>
             All loops
@@ -217,6 +241,7 @@ export function OneLoop(props: OneLoopProps) {
               {isLoginEnded && !isReloading && <LoginEndedLine />}
               <LoadedLoop
                 loop={loop}
+                lastRun={runs?.runs.find(({ state }) => state === 'ended')}
                 acts={acts}
                 onOpenRun={openRun}
                 isTaskAskedWhole={isTaskAskedWhole}
@@ -271,12 +296,18 @@ function useTellWhenWaitingBegins(loop: Loop | undefined, { say, takeBack }: Sta
 
 type StateProps = { loop: Loop; acts: LoopActs; onOpenRun(runId: string): void };
 
-type LoadedLoopProps = StateProps & { isTaskAskedWhole: boolean; onShowAllOfTask(): void };
+type LoadedLoopProps = StateProps & {
+  lastRun: RunRow | undefined; // the newest that has ended, once the runs are read
+  isTaskAskedWhole: boolean;
+  onShowAllOfTask(): void;
+};
 
 /** From the name to the task. */
 function LoadedLoop(props: LoadedLoopProps) {
-  const { loop, acts, onOpenRun } = props;
+  const { loop, lastRun, acts, onOpenRun } = props;
   const { saidLast } = loop;
+  // What a run said stands under the state, and one with nothing to say needs no look.
+  const isLastRunNamed = lastRun && lastRun.result !== 'said' && lastRun.result !== 'nothing';
   // Until a save of the form or a chat has confirmed the words.
   // One that has ended has no Resume, though it keeps why it was paused.
   const isWarned = !hasEnded(loop) && loop.pauseReason === 'other_text' && loop.madeBesideOtherText;
@@ -286,6 +317,16 @@ function LoadedLoop(props: LoadedLoopProps) {
         <MemoryText text={loop.name} />
       </h2>
       <State loop={loop} acts={acts} onOpenRun={onOpenRun} />
+      {isLastRunNamed && (
+        <>
+          <h2 className="one-memory-heading">Last run</h2>
+          <p className="one-memory-muted">{lastRun.timeLine}</p>
+          <p>{lastRun.resultLine}</p>
+          <button type="button" className="one-memory-all" onClick={() => onOpenRun(lastRun.id)}>
+            Read the run
+          </button>
+        </>
+      )}
       {saidLast && (
         <>
           <h2 className="one-memory-heading">What it said last</h2>

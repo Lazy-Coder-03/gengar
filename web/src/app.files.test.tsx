@@ -562,6 +562,26 @@ test('files dropped beside the box are added', async () => {
   expect(document.activeElement).toBe(field());
 });
 
+test.each([
+  ['New reminder', '/reminders', 'What'],
+  ['New loop', '/loops', 'Name'],
+])(
+  'files dropped in a chat are added while the form of %s waits behind it',
+  async (word, address, label) => {
+    await openPage(address);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    fireEvent.click(screen.getByRole('button', { name: word }));
+    fireEvent.change(screen.getByLabelText(label), { target: { value: 'Typed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    await settleAll();
+    expect(document.querySelector('main [hidden]')).not.toBeNull();
+    expect(drag('dragover', [])).toEqual({ isTaken: true, effect: 'copy' });
+    drag('drop', ['1.txt']);
+    await settleAll();
+    expect(rows()).toHaveLength(1);
+  },
+);
+
 test('a dropped folder says that it cannot be sent', async () => {
   await openPage('/chats/1', preparedFile);
   drag('drop', ['Recipes'], { folders: ['Recipes'] });

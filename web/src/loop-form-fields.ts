@@ -70,6 +70,31 @@ export function firstFields(loop: Loop | undefined, isSetAgain: boolean): LoopFi
   return fields;
 }
 
+/** The limit for one loop is never over that for all, or the form could not be saved as it opens. */
+export function withinLimit(fields: LoopFields, limitForAll: number): LoopFields {
+  if (Number(fields.monthLimit) <= limitForAll) return fields;
+  return { ...fields, monthLimit: String(limitForAll) };
+}
+
+const LEAST_BUDGET_USD = 0.01; // as the server asks for a run
+
+/**
+ * Whether the server starts a run because of this change: another interval, or Gengar that decides,
+ * is due at once. Never where something keeps the loop from running all the same, by `loopNow`, as it
+ * was read last. `loop` is the one that the form began with.
+ */
+export function startsRunAtOnce(loop: Loop, loopNow: Loop, wish: LoopWish): boolean {
+  const { when } = wishOf(firstFields(loop, false));
+  if (wish.when.kind === 'times') return false;
+  if (JSON.stringify(when) === JSON.stringify(wish.when)) return false;
+  const { state, pauseReason, monthUsedUsd } = loopNow;
+  if (pauseReason !== null || hasEnded(loopNow)) return false;
+  if (state === 'waiting' || state === 'at_limit') return false;
+  // The run under way then sets the time of the next one as it ends.
+  if (state === 'running' && wish.when.kind === 'self') return false;
+  return wish.monthLimitUsd - monthUsedUsd >= LEAST_BUDGET_USD;
+}
+
 export function wishOf(fields: LoopFields): LoopWish {
   const { name, task, model, monthLimit, lastDay } = fields;
   return { name, task, when: whenOf(fields), model, monthLimitUsd: Number(monthLimit), lastDay };

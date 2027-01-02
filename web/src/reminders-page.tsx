@@ -20,7 +20,7 @@ import {
   type RowPress,
   useRowPresses,
 } from './reminder-row-presses.ts';
-import { useArrival } from './reminders-page-arrival.ts';
+import { useArrival, useTopOfList } from './reminders-page-arrival.ts';
 import { type OpenForm, useForms, useUnseenResult } from './reminders-page-forms.ts';
 import { useHoldWhileWaiting } from './reminders-page-hold.ts';
 import {
@@ -29,6 +29,7 @@ import {
   RemindersPageLine,
 } from './reminders-page-line.tsx';
 import { useRestAfterChange } from './reminders-page-rest.ts';
+import { useSayInSight } from './reminders-page-say-in-sight.ts';
 import { RemindersPageStrip } from './reminders-page-strip.tsx';
 import type { Reminder, RemindersApi } from './reminders-types.ts';
 import { bringIntoView } from './use-counted-press.ts';
@@ -42,10 +43,10 @@ type RemindersPageProps = RemindersRead &
   StatusLineWords & {
     // A new object at each step of the browser's history. Out of sight that of the page on show.
     place: RemindersPlace;
-    // Else the page is there alone for its forms, which a tap to another page has laid aside.
-    isInSight?: boolean;
-    isSwitched?: boolean; // it came in the place of the other view
-    onOpenView?(view: PageView): void;
+    // Else the page is there alone for its forms, which a step to another place has laid aside.
+    isInSight: boolean;
+    isSwitched: boolean; // it came in the place of the other view
+    onOpenView(view: PageView): void;
     api: RemindersApi;
     push?: Push; // without it the page has nothing about notifications
     isReloading: boolean; // for a new login
@@ -58,7 +59,7 @@ type RemindersPageProps = RemindersRead &
 /** What stands under the bar at an address of the reminders. */
 export function RemindersPage(props: RemindersPageProps) {
   const { place, list, listedAt, failedAt, problem, isReloading, onRetry, noteForm } = props;
-  const { formStep, push, isInSight = true } = props;
+  const { formStep, push, isInSight } = props;
   // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
   const regionRef = useRef<HTMLDivElement>(null);
@@ -80,7 +81,7 @@ export function RemindersPage(props: RemindersPageProps) {
   }, [isAnyForm, noteForm]);
 
   const isFormOpen = formInSight !== undefined;
-  // While the list shows, each of them is one that a tap laid aside.
+  // While the list shows, each of them is one that was laid aside.
   const formKeys = forms.map(({ key }) => key);
   const isNewLaidAside = formKeys.includes('new');
   const wordOfNew = isNewLaidAside ? 'Go on with the new reminder' : 'New reminder';
@@ -92,7 +93,7 @@ export function RemindersPage(props: RemindersPageProps) {
   const sayInSight = useSayInSight(isInSight, props);
   const rowPresses = useRowPresses({ ...props, say: sayInSight });
   const { presses: allPresses, press, last } = rowPresses;
-  const unseen = useUnseenResult(place, last?.number);
+  const unseen = useUnseenResult(place, isInSight, last?.number);
   // The way back in stands over the list, and until then no press can be tried again.
   const isLoginAwaited = problem === 'login-ended';
   const presses = isLoginAwaited ? keptOf(allPresses, isSaving) : allPresses;
@@ -109,6 +110,8 @@ export function RemindersPage(props: RemindersPageProps) {
   // Until the first press in the list, the row of the address is marked.
   const [pressedAt, setPressedAt] = useState<RemindersPlace>();
   const markedId = pressedAt === place ? undefined : reminderId;
+  // First, since an address with a reminder leads to its row.
+  useTopOfList(regionRef, place, isInSight && !isFormOpen);
   useArrival({ regionRef, place, markedId, list, isAnswered: isListNew || failedAt === place });
   useHoldWhileWaiting(regionRef, Object.values(presses).filter(isSaving));
 
@@ -234,6 +237,7 @@ export function RemindersPage(props: RemindersPageProps) {
               isInSight={form === formInSight}
               reminder={list?.reminders.find(({ id }) => id === form.reminder?.id) ?? form.reminder}
               api={props.api}
+              onTouched={(isTouched) => formActs.noteTouched(form.key, isTouched)}
               hasLoginEnded={isLoginAwaited}
               readAgain={props.readAgain}
               onStored={keepStored}
@@ -353,20 +357,4 @@ function fieldInSight(region: HTMLElement | null) {
 
 function isSaving({ state }: RowPress): boolean {
   return state === 'saving';
-}
-
-/** What a press here brought is told at this page alone, also where its answer comes later. */
-function useSayInSight(isInSight: boolean, { say, takeBack }: StatusLineWords) {
-  const isInSightRef = useRef(isInSight);
-  const saidRef = useRef('');
-  useLayoutEffect(() => {
-    isInSightRef.current = isInSight;
-    if (!isInSight) takeBack(saidRef.current);
-  }, [isInSight, takeBack]);
-
-  return (words: string) => {
-    if (!isInSightRef.current) return;
-    saidRef.current = words;
-    say(words);
-  };
 }

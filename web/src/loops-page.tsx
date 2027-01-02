@@ -21,6 +21,7 @@ import type { StatusLineWords } from './one-memory.tsx';
 import { type PageView, PageViewsRow } from './page-views-row.tsx';
 import type { Push } from './push-device-state.ts';
 import { ReminderNotifications } from './reminder-notifications.tsx';
+import { useTopOfList } from './reminders-page-arrival.ts';
 import { useForms } from './reminders-page-forms.ts';
 import {
   goToNotifications,
@@ -56,7 +57,7 @@ type LoopsPageProps = LoopsRead &
   StatusLineWords & {
     // A new object at each step of the browser's history. Out of sight that of the page on show.
     place: LoopsPlace | RemindersPlace;
-    // Else the page is there alone for its form, which a tap to another page has laid aside.
+    // Else the page is there alone for its form, which a step to another place has laid aside.
     isInSight: boolean;
     isSwitched: boolean; // it came in the place of the other view
     onOpenView(view: PageView): void;
@@ -101,6 +102,8 @@ export function LoopsPage(props: LoopsPageProps) {
   const refusePressAfterChange = useRestAfterChange(
     JSON.stringify([drawnRows, shownProblem, line, push?.device, push?.settings?.devicesOn]),
   );
+
+  useTopOfList(regionRef, props.place, isInSight && !newLoop.isInSight);
 
   // Back from a loop. Before the frame, which gives the focus to what scrolls.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the page comes into sight
@@ -168,6 +171,7 @@ export function LoopsPage(props: LoopsPageProps) {
         <div className="all-memories" hidden={!newLoop.isInSight}>
           <LoopForm
             api={props.api}
+            onTouched={newLoop.noteTouched}
             hasLoginEnded={isLoginEnded}
             readAgain={props.readAgain}
             onSaved={newLoop.showSaved}
@@ -251,8 +255,8 @@ export function LoopsPage(props: LoopsPageProps) {
   );
 }
 
-/** The only form of the page, which a tap on a notification lays aside. */
-type OpenForm = { key: 'new'; place: LoopsPlace; scrollTop: number };
+/** The only form of the page. */
+type OpenForm = { key: 'new'; place: LoopsPlace; isTouched?: boolean; scrollTop: number };
 
 /** Opens and closes the form of a new loop, which stands in the place of the list. */
 function useNewLoop(regionRef: RefObject<HTMLElement | null>, props: LoopsPageProps) {
@@ -315,6 +319,7 @@ function useNewLoop(regionRef: RefObject<HTMLElement | null>, props: LoopsPagePr
     isLaidAside,
     lateFailure,
     open,
+    noteTouched: (isTouched: boolean) => formActs.noteTouched('new', isTouched),
     cancel: (mayBeSaved: boolean) => formInSight && close(formInSight, mayBeSaved),
     showSaved(stored: Loop) {
       const isFormInSight = formActs.placeInSight('new') !== undefined;
@@ -331,8 +336,7 @@ function useNewLoop(regionRef: RefObject<HTMLElement | null>, props: LoopsPagePr
     noteSavedLate(stored: Loop) {
       // Also for a page that was left, since a return shows what was read last.
       void readAgain();
-      if (isLeftRef.current) return;
-      tellStarted(stored);
+      if (!isLeftRef.current && isInSightRef.current) tellStarted(stored);
     },
     async noteFailedLate(isSaveUnknown: boolean) {
       // First, since it can show that the press was saved after all.

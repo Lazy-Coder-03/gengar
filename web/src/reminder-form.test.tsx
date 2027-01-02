@@ -67,6 +67,9 @@ function Reminders({ place }: { place: RemindersPlace | undefined }) {
   if (!place) return <button type="button">Elsewhere</button>;
   return (
     <RemindersPage
+      isInSight={true}
+      isSwitched={false}
+      onOpenView={() => {}}
       {...reminders}
       place={place}
       api={api}
@@ -728,15 +731,12 @@ test('while the first press waits no other counts, and after 200 ms the button s
   expect(field('What')).toMatchObject({ readOnly: false });
 });
 
-test.each<[string, RemindersPlace | undefined]>([
-  ['another page', undefined],
-  ['another address of the reminders', { reminderId: '3' }],
-])('an answer that comes after a step to %s says nothing and moves no focus', async (_, to) => {
+test('an answer that comes after the page is gone says nothing and moves no focus', async () => {
   const page = await openForm([plants]);
   type('What', 'Repot the fern');
   const answer = hold(api.createReminder);
   await press(button('Set reminder'));
-  await page.goTo(to);
+  await page.goTo(undefined);
   expect(isFormOpen()).toBe(false);
   expect(noteForm).toHaveBeenLastCalledWith(false);
   const before = document.activeElement;
@@ -747,17 +747,37 @@ test.each<[string, RemindersPlace | undefined]>([
   expect(document.activeElement).toBe(before);
   // The list has it all the same.
   expect(api.readReminders).toHaveBeenCalledTimes(readsBefore + 1);
-  if (to) expect(button('Repot the fern').getAttribute('aria-expanded')).toBe('false');
 });
 
-test('a refusal that comes after the form was left shows nowhere', async () => {
+test('an answer that comes after a step to another address is told there and moves no focus', async () => {
+  const page = await openForm([plants]);
+  type('What', 'Repot the fern');
+  const answer = hold(api.createReminder);
+  await press(button('Set reminder'));
+  await page.goTo({ reminderId: '3' });
+  expect(isFormOpen()).toBe(false);
+  const before = document.activeElement;
+  serverHas(plants, fern);
+  await answer({ ok: true, value: fern });
+  expect(noteForm).toHaveBeenLastCalledWith(false);
+  expect(say).toHaveBeenLastCalledWith('Reminder set: Repot the fern, Thu 31 Dec 2026, 19:00');
+  expect(document.activeElement).toBe(before);
+  expect(button('Repot the fern').getAttribute('aria-expanded')).toBe('false');
+});
+
+test('a refusal that comes after a step to another address is told there, and the form has it', async () => {
   const page = await openForm([plants]);
   type('What', 'Repot the fern');
   const answer = hold(api.createReminder);
   await press(button('Set reminder'));
   await page.goTo({});
   await answer(passed);
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('alert').textContent?.replaceAll('\u00a0', ' ')).toBe(
+    'Not saved: Repot the fern',
+  );
+  await pass(400);
+  await press(button('Go on with the new reminder'));
+  expect(screen.getByRole('alert').textContent).toBe(PASSED);
 });
 
 test('the Enter that opened the form and is still held sends nothing', async () => {

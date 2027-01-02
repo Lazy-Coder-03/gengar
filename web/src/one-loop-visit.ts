@@ -36,12 +36,14 @@ export function useLoopVisit(loopId: string | undefined, runId: string | undefin
   return visit;
 }
 
-/** What was kept of this loop before this page came. */
-export function useKeptVisit({ loopId, visit }: WayBack): LoopVisit | undefined {
-  const [leftVisit] = useState(() =>
-    visit.current?.loopId === loopId ? visit.current : undefined,
-  );
-  return leftVisit;
+/** What was kept of this loop before this page came into sight. */
+export function useKeptVisit({ loopId, visit }: WayBack, isInSight: boolean) {
+  const keptNow = () => (visit.current?.loopId === loopId ? visit.current : undefined);
+  const [arrival, setArrival] = useState(() => ({ isInSight, leftVisit: keptNow() }));
+  if (arrival.isInSight === isInSight) return arrival.leftVisit;
+  const next = { isInSight, leftVisit: keptNow() };
+  setArrival(next);
+  return next.leftVisit;
 }
 
 /** Keeps what the page shows, whichever way it is left. */

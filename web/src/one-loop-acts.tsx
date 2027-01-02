@@ -5,10 +5,13 @@ import type { Loop, LoopsApi } from './loops-types.ts';
 import { EditButton, EditFailure, type LoopEdit } from './one-loop-edit.tsx';
 import type { StatusLineWords } from './one-memory.tsx';
 import { useTakesLong } from './remembered-line.tsx';
+import { isSurelyNotSaved } from './reminder-row-presses.ts';
 import { withCodes } from './shown-characters.ts';
 import type { Answer } from './types.ts';
 
 const NOT_SAVED_BUT_CHANGED = 'Not saved. This loop was changed meanwhile.';
+// The server can have saved a press whose answer was lost.
+const MILLISECONDS_UNTIL_READ_AFTER_LOST_ANSWER = 3_000;
 const DELETE_SENTENCE =
   'Its runs and what they said are deleted with it, for good after 7 days. What it cost stays counted.';
 
@@ -28,12 +31,17 @@ type Press = {
 
 /** A press that was not saved. */
 type FailedPress = Press & {
-  // `lost`: not known to be saved. `changed`: refused, since the loop is another one by now.
-  outcome: 'lost' | 'changed';
+  // `lost`: the server can have saved it. `refused`: it has not. `changed`: it has not, since the loop
+  // is another one by now.
+  outcome: 'lost' | 'refused' | 'changed';
 };
+
+/** What Pause or Resume did, until the loop has another state or was edited. */
+type DonePress = { words: string; state: Loop['state']; version: number };
 
 type LoopActsProps = StatusLineWords & {
   loopId: string;
+  isInSight: boolean;
   api: LoopsApi;
   loop: Loop | undefined;
   onLoginEnded(): void;
@@ -48,20 +56,25 @@ export type LoopActs = {
   isSlow: boolean; // it has waited long enough to be seen
   // Stays while the next press waits, until the answer to that one.
   failure: FailedPress | undefined;
+  doneWords: string | undefined; // of Pause or Resume
   isStopping: boolean;
+  /** Brings the words of a failed press into view, and only as they come. */
+  showFailure(words: HTMLElement | null): void;
   send(act: LoopAct): void;
 };
 
 /** Sends one press at a time. What came of it is told only while the page is there. */
 export function useLoopActs(props: LoopActsProps): LoopActs {
-  const { loopId, api, loop, say, takeBack } = props;
+  const { loopId, isInSight, api, loop, say, takeBack, readAgain } = props;
   const [pending, setPending] = useState<Press>();
   const [failure, setFailure] = useState<FailedPress>();
+  const [done, setDone] = useState<DonePress>();
   const isSlow = useTakesLong(pending !== undefined);
   // Of the run that a Stop was sent for, until the page shows that it does not run any more.
   const [stoppedRunId, setStoppedRunId] = useState<string>();
   const isLeftRef = useRef(false);
   const saidRef = useRef('');
+  const shownFailureRef = useRef<FailedPress>(undefined);
 
   useEffect(() => {
     isLeftRef.current = false;
@@ -72,11 +85,21 @@ export function useLoopActs(props: LoopActsProps): LoopActs {
   }, [takeBack]);
 
   // While drawing, so that no frame has the words of an older loop.
-  const isStale = loop && failure?.outcome === 'lost' && !isStillOffered(failure, loop);
+  const isStale =
+    loop && failure && failure.outcome !== 'changed' && !isStillOffered(failure, loop);
   // Not while the next press waits, which would move what stands under the sentence.
   if (isStale && !pending) setFailure(undefined);
+  const isDoneOver =
+    !isInSight || (loop && (done?.state !== loop.state || done.version !== loop.version));
+  if (done && isDoneOver) setDone(undefined);
   // After a command the same run runs again, and can be stopped anew.
   if (loop && loop.state !== 'running' && stoppedRunId !== undefined) setStoppedRunId(undefined);
+
+  useEffect(() => {
+    if (failure?.outcome !== 'lost' || !isInSight) return;
+    const timer = setTimeout(() => void readAgain(), MILLISECONDS_UNTIL_READ_AFTER_LOST_ANSWER);
+    return () => clearTimeout(timer);
+  }, [failure, isInSight, readAgain]);
 
   function tell(words: string) {
     saidRef.current = words;
@@ -91,9 +114,16 @@ export function useLoopActs(props: LoopActsProps): LoopActs {
     return api.stopRun(loopId, runId);
   }
 
+  function showFailure(words: HTMLElement | null) {
+    if (!words || shownFailureRef.current === failure) return;
+    shownFailureRef.current = failure;
+    showWhole(words);
+  }
+
   async function send(act: LoopAct) {
     const runId = loop?.runningRunId ?? null;
     takeBack(saidRef.current);
+    setDone(undefined);
     setPending({ act, runId });
     const answer = await ask(act, runId);
     if (isLeftRef.current) return;
@@ -105,33 +135,45 @@ export function useLoopActs(props: LoopActsProps): LoopActs {
       if (answer.value === undefined) {
         setStoppedRunId(runId ?? undefined);
         tell('Stopped.');
-        void props.readAgain();
+        void readAgain();
         return;
       }
       if (act === 'delete') props.onDeleted();
       props.noteChanged(answer.value);
-      tell(doneWords(act, answer.value));
+      const words = doneWords(act, answer.value);
+      const { state, version } = answer.value;
+      if (act !== 'delete') setDone({ words, state, version });
+      tell(words);
       return;
     }
 
     const { failure: why } = answer;
     if (why.kind === 'login-ended') {
       props.onLoginEnded();
-      setFailure({ act, runId, outcome: 'lost' });
+      setFailure({ act, runId, outcome: 'refused' });
       return;
     }
     const isConflict = why.kind === 'refused' && why.status === 409;
     // The run has ended or waits, so there is nothing left to stop.
     if (isConflict && act === 'stop') setFailure(undefined);
-    else setFailure({ act, runId, outcome: isConflict ? 'changed' : 'lost' });
+    else if (isConflict) setFailure({ act, runId, outcome: 'changed' });
+    else setFailure({ act, runId, outcome: isSurelyNotSaved(why) ? 'refused' : 'lost' });
     // Without a connection a read would fail as well.
-    if (why.kind !== 'no-connection') void props.readAgain();
+    if (why.kind !== 'no-connection') void readAgain();
   }
 
   const isStopSent = pending?.act === 'stop';
   const isStopTaken = stoppedRunId !== undefined && stoppedRunId === loop?.runningRunId;
   const isStopping = isStopSent || isStopTaken;
-  return { pending, isSlow, failure, isStopping, send: (act) => void send(act) };
+  return {
+    pending,
+    isSlow,
+    failure,
+    doneWords: done?.words,
+    isStopping,
+    showFailure,
+    send: (act) => void send(act),
+  };
 }
 
 type ActsUnderTaskProps = { loop: Loop; acts: LoopActs; edit: LoopEdit };
@@ -153,6 +195,12 @@ export function ActsUnderTask({ loop, acts, edit }: ActsUnderTaskProps) {
         {pauseOrResume && <ActButton key="pause" act={pauseOrResume} acts={acts} />}
       </div>
       <EditFailure loop={loop} edit={edit} />
+      {acts.doneWords !== undefined && (
+        // A new one for each press, which then comes into view.
+        <p key={acts.doneWords} ref={showWhole} className="one-memory-muted one-loop-done">
+          {acts.doneWords}
+        </p>
+      )}
       <Failure acts={acts} of={['pause', 'resume']} />
       {offered.includes('delete') && (
         <div className="one-memory-delete">
@@ -163,6 +211,11 @@ export function ActsUnderTask({ loop, acts, edit }: ActsUnderTaskProps) {
       )}
     </>
   );
+}
+
+/** The buttons can stand at the lower edge of the screen, and what a press did stands under them. */
+function showWhole(words: HTMLElement | null) {
+  words?.scrollIntoView({ block: 'nearest' });
 }
 
 /** Stop of the run under way, with its loop in its name. */
@@ -214,8 +267,13 @@ function ActButton({ act, acts }: { act: LoopAct; acts: LoopActs }) {
 export function Failure({ acts, of }: { acts: LoopActs; of: LoopAct[] }) {
   const { failure } = acts;
   if (!failure || !of.includes(failure.act)) return null;
-  let sentence = `Not saved. Press ${WORDS_OF_ACT[failure.act]} to try again.`;
-  if (failure.act === 'stop') sentence = 'Not stopped. Press Stop to try again.';
+  const word = WORDS_OF_ACT[failure.act];
+  const wished = failure.act === 'stop' ? 'stopped' : 'saved';
+  let sentence = `Not ${wished}. Press ${word} to try again.`;
+  // In the words of the forms.
+  if (failure.outcome === 'lost') {
+    sentence = `Whether it was ${wished} is not known. Press ${word} again.`;
+  }
   if (failure.outcome === 'changed') sentence = NOT_SAVED_BUT_CHANGED;
   const isWaiting = acts.pending !== undefined;
   return (
@@ -223,6 +281,7 @@ export function Failure({ acts, of }: { acts: LoopActs; of: LoopAct[] }) {
     // new one for each answer, since a screen reader reads out an alert when it comes.
     <p
       key={isWaiting ? 'waiting' : 'told'}
+      ref={acts.showFailure}
       className="chat-list-failure-line one-loop-failure"
       role={isWaiting ? undefined : 'alert'}
       data-waiting={isWaiting || undefined}

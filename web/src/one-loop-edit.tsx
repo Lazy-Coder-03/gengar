@@ -1,16 +1,21 @@
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
-import type { FormStep } from './chat-address.ts';
+import type { FormStep, LoopsPlace, RemindersPlace } from './chat-address.ts';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { hasEnded } from './loop-form-fields.ts';
 import type { Loop } from './loops-types.ts';
 import type { StatusLineWords } from './one-memory.tsx';
+import { useForms } from './reminders-page-forms.ts';
 import { withCodes } from './shown-characters.ts';
 
 type LoopEditProps = StatusLineWords & {
+  loopId: string;
+  place: LoopsPlace | RemindersPlace; // of the app, a new object at each step
+  loop: Loop | undefined; // as it was read last
+  isGone: boolean;
   regionRef: RefObject<HTMLElement | null>; // what scrolls
-  noteForm(isOpen: boolean): void;
+  noteForm(isOpen: boolean, loopId: string): void;
   formStep: FormStep;
   /** Shows the loop as the answer has it, and reads it and its runs anew. */
   noteChanged(loop: Loop): void;
@@ -19,6 +24,9 @@ type LoopEditProps = StatusLineWords & {
 
 /** In the place of the loop, for Edit or for Set again. */
 type OpenForm = {
+  key: 'edit';
+  place: LoopsPlace; // where it is in sight
+  isTouched?: boolean;
   loop: Loop; // as it was at the press
   scrollTop: number; // of the page of the loop
 };
@@ -33,8 +41,11 @@ export type LoopEdit = ReturnType<typeof useLoopEdit>;
 
 /** Opens and closes the form of a loop on its page. */
 export function useLoopEdit(props: LoopEditProps) {
-  const { regionRef, say, takeBack, noteForm, formStep, noteChanged, readAgain } = props;
-  const [form, setForm] = useState<OpenForm>();
+  const { loopId, place, loop: shownLoop, isGone, regionRef, say, takeBack } = props;
+  const { noteForm, formStep, noteChanged, readAgain } = props;
+  const { forms, formInSight, ...formActs } = useForms<OpenForm>(place);
+  const [form] = forms;
+  const isLaidAside = form !== undefined && formInSight === undefined;
   const [lateFailure, setLateFailure] = useState<LateFailure>();
   const isLeftRef = useRef(false);
   const saidRef = useRef('');
@@ -50,17 +61,31 @@ export function useLoopEdit(props: LoopEditProps) {
   const isOpen = form !== undefined;
   useEffect(() => {
     if (!isOpen) return;
-    noteForm(true);
-    return () => noteForm(false);
-  }, [isOpen, noteForm]);
+    noteForm(true, loopId);
+    return () => noteForm(false, loopId);
+  }, [isOpen, loopId, noteForm]);
+
+  // Nothing can be saved in an edit of a loop that was deleted meanwhile, or in any form of one that
+  // is gone. A form in sight stays all the same, and the server answers its press.
+  const isDeletedSince =
+    form !== undefined && !hasEnded(form.loop) && shownLoop?.state === 'deleted';
+  const isOver = isLaidAside && (isGone || isDeletedSince);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the loop is found gone
+  useLayoutEffect(() => {
+    if (isOver) formActs.drop('edit');
+  }, [isOver]);
 
   function open(loop: Loop) {
     const region = regionRef.current;
-    const opened = { loop, scrollTop: region?.scrollTop ?? 0 };
+    const scrollTop = region?.scrollTop ?? 0;
+    // One that was laid aside goes on with the loop that it began with.
+    const opened: OpenForm = { key: 'edit', place, loop: form?.loop ?? loop, scrollTop };
     takeBack(saidRef.current);
     setLateFailure(undefined);
-    flushSync(() => setForm(opened));
+    flushSync(() => formActs.open(opened));
     if (region) region.scrollTop = 0;
+    // A new form takes the focus itself.
+    if (isLaidAside) region?.querySelector<HTMLElement>('.loop-form .reminder-form-field')?.focus();
     // A press that waits, or got no answer, can have been saved.
     formStep.add(() => close(opened, true));
   }
@@ -68,7 +93,7 @@ export function useLoopEdit(props: LoopEditProps) {
   /** The focus goes back to the button that opened the form. */
   function close(closed: OpenForm, mayBeSaved: boolean) {
     const showsRing = document.activeElement?.matches(':focus-visible') === true;
-    flushSync(() => setForm(undefined));
+    flushSync(() => formActs.drop('edit'));
     const region = regionRef.current;
     if (region) region.scrollTop = closed.scrollTop;
     // The loop can be gone meanwhile.
@@ -86,16 +111,19 @@ export function useLoopEdit(props: LoopEditProps) {
   /** The loop shows from its top, where its name and its state are. */
   function showSaved(stored: Loop) {
     if (!form) return;
+    const isFormInSight = formActs.placeInSight('edit') !== undefined;
     flushSync(() => {
-      setForm(undefined);
+      formActs.drop('edit');
       // Of an earlier form, whose press was answered while this one was open.
       setLateFailure(undefined);
       noteChanged(stored);
     });
+    tellSaved(form.loop, stored);
+    // The owner is elsewhere by now, so the focus and the history stay.
+    if (!isFormInSight) return;
     if (regionRef.current) regionRef.current.scrollTop = 0;
     regionRef.current?.focus({ focusVisible: false });
     formStep.leave();
-    tellSaved(form.loop, stored);
   }
 
   function noteSavedLate(stored: Loop) {
@@ -113,9 +141,12 @@ export function useLoopEdit(props: LoopEditProps) {
 
   return {
     form,
+    isInSight: formInSight !== undefined,
+    isLaidAside,
     lateFailure,
     open,
-    cancel: (mayBeSaved: boolean) => form && close(form, mayBeSaved),
+    noteTouched: (isTouched: boolean) => formActs.noteTouched('edit', isTouched),
+    cancel: (mayBeSaved: boolean) => formInSight && close(formInSight, mayBeSaved),
     showSaved,
     noteSavedLate,
     noteFailedLate: (isSaveUnknown: boolean) => void noteFailedLate(isSaveUnknown),
@@ -131,7 +162,8 @@ type EditButtonProps = {
 
 /** One button for both words, so that it keeps the focus as the loop ends. */
 export function EditButton({ loop, edit, isHeld, isHeldLong }: EditButtonProps) {
-  const word = wordOfEdit(loop);
+  const { form, isLaidAside } = edit;
+  const word = form && isLaidAside ? `Go on with ${wordOfEdit(form.loop)}` : wordOfEdit(loop);
   return (
     <button
       type="button"

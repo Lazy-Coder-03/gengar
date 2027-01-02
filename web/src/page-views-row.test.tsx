@@ -8,14 +8,16 @@ function link(name: string) {
 }
 
 test('two links, of which the view on show is the current page', () => {
-  const { rerender } = render(<PageViewsRow view="reminders" isStaying={false} />);
+  const { rerender } = render(
+    <PageViewsRow view="reminders" isStaying={false} onOpenView={() => {}} />,
+  );
   expect(screen.getAllByRole('link').map((one) => one.getAttribute('href'))).toEqual([
     '/reminders',
     '/loops',
   ]);
   expect(link('Reminders').getAttribute('aria-current')).toBe('page');
   expect(link('Loops').hasAttribute('aria-current')).toBe(false);
-  rerender(<PageViewsRow view="loops" isStaying={false} />);
+  rerender(<PageViewsRow view="loops" isStaying={false} onOpenView={() => {}} />);
   expect(link('Loops').getAttribute('aria-current')).toBe('page');
   expect(link('Reminders').hasAttribute('aria-current')).toBe(false);
 });
@@ -34,14 +36,14 @@ test('a press opens the other view here, and one with a modifier key is for the 
 
 test('the button of the view stands after the links, and can be left out', () => {
   const { rerender } = render(
-    <PageViewsRow view="loops" isStaying={true}>
+    <PageViewsRow view="loops" isStaying={true} onOpenView={() => {}}>
       <button type="button">Go on</button>
     </PageViewsRow>,
   );
   const button = screen.getByRole('button');
   expect(link('Loops').compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(button.closest<HTMLElement>('.page-views-row')?.dataset.stays).toBe('true');
-  rerender(<PageViewsRow view="loops" isStaying={false} />);
+  rerender(<PageViewsRow view="loops" isStaying={false} onOpenView={() => {}} />);
   expect(screen.queryByRole('button')).toBeNull();
   expect(document.querySelector('.page-views-row [class]:empty')).toBeNull();
 });

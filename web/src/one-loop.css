@@ -101,6 +101,7 @@
   cursor: default;
 }
 
+.one-loop .one-loop-done,
 .one-loop .one-loop-failure {
   margin-top: var(--space-8);
 }
