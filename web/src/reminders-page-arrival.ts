@@ -1,5 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef } from 'react';
-import type { RemindersPlace } from './chat-address.ts';
+import type { LoopsPlace, RemindersPlace } from './chat-address.ts';
 import { rowOf } from './reminder-list.tsx';
 import type { RemindersList } from './reminders-types.ts';
 
@@ -32,6 +32,28 @@ export function useArrival({ regionRef, place, markedId, list, isAnswered }: Arr
       row.focus({ preventScroll: true, focusVisible: false });
     }
   }, [regionRef, list, place, isAnswered, markedId]);
+}
+
+/**
+ * A list starts at its top where the owner comes to it from another place, and from a form that this
+ * laid aside. Else the browser gives a page that was hidden the place at which it was left. A form that
+ * is closed has the place of its list itself.
+ */
+export function useTopOfList(
+  regionRef: RefObject<HTMLElement | null>, // what scrolls
+  place: RemindersPlace | LoopsPlace, // a new object at each step
+  isListInSight: boolean, // not the form in its place, nor another page
+) {
+  const leftAtRef = useRef<RemindersPlace | LoopsPlace>(undefined);
+  useLayoutEffect(() => {
+    if (!isListInSight) {
+      leftAtRef.current = place;
+      return;
+    }
+    const isBack = leftAtRef.current !== undefined && leftAtRef.current !== place;
+    leftAtRef.current = undefined;
+    if (isBack && regionRef.current) regionRef.current.scrollTop = 0;
+  }, [regionRef, place, isListInSight]);
 }
 
 /** Right under the bar, or under what stays in sight there: a notice, and the way to a laid aside form. */

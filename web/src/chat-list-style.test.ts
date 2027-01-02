@@ -70,7 +70,9 @@ test("the foot's rows touch and wrap", () => {
   const row = declared('.chat-list-foot-row');
   expect(row).toContain('display: block;');
   expect(row).toContain('min-height: 44px;');
-  expect(row).not.toMatch(/margin|white-space|[^-]height/);
+  // Close lines, since a name takes two of them under large text.
+  expect(row).toContain('line-height: 1.25;');
+  expect(row).not.toMatch(/margin|white-space|(?<!min-|line-)height/);
 });
 
 test('the row of the first meeting is as high as its longest words, also before it has any', () => {
@@ -78,6 +80,7 @@ test('the row of the first meeting is as high as its longest words, also before 
   expect(longest).toContain('content: "Run the first meeting again";');
   expect(longest).toContain('visibility: hidden;');
   expect(longest).toContain('min-height: 44px;');
+  expect(longest).toContain('line-height: 1.25;');
   expect(declared('.chat-list-meeting > .chat-list-foot-row, .chat-list-meeting::after')).toContain(
     'grid-area: 1 / 1;',
   );

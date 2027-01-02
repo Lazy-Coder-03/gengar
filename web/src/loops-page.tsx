@@ -21,6 +21,7 @@ import type { StatusLineWords } from './one-memory.tsx';
 import { type PageView, PageViewsRow } from './page-views-row.tsx';
 import type { Push } from './push-device-state.ts';
 import { ReminderNotifications } from './reminder-notifications.tsx';
+import { useTopOfList } from './reminders-page-arrival.ts';
 import { useForms } from './reminders-page-forms.ts';
 import {
   goToNotifications,
@@ -101,6 +102,8 @@ export function LoopsPage(props: LoopsPageProps) {
   const refusePressAfterChange = useRestAfterChange(
     JSON.stringify([drawnRows, shownProblem, line, push?.device, push?.settings?.devicesOn]),
   );
+
+  useTopOfList(regionRef, props.place, isInSight && !newLoop.isInSight);
 
   // Back from a loop. Before the frame, which gives the focus to what scrolls.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the page comes into sight

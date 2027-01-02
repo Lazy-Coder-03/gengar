@@ -6,9 +6,11 @@ import { createLoopsApiFake, loop, loopRow, loopsList } from './loops-api-fake.t
 import { LoopsPage, type LoopsVisit } from './loops-page.tsx';
 import type { LoopRow } from './loops-types.ts';
 import { loginEnded, noConnection } from './memories-api-fake.ts';
+import type { Push } from './push-device-state.ts';
 import { useLoops } from './use-loops.ts';
 
 let api: ReturnType<typeof createLoopsApiFake>;
+let push: Push | undefined;
 const say = vi.fn();
 const takeBack = vi.fn();
 const noteForm = vi.fn();
@@ -20,6 +22,7 @@ const onOpenView = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   api = createLoopsApiFake();
+  push = undefined;
   HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal(
     'ResizeObserver',
@@ -45,17 +48,20 @@ const place: LoopsPlace = {};
 
 function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: boolean }) {
   const loops = useLoops(api, place, () => {});
+  const [at, setAt] = useState({ place, isInSight: true });
+  goTo = setAt;
   const visit = useRef<LoopsVisit>(undefined);
   if (!isShown) return null;
   return (
     <LoopsPage
-      isInSight={true}
+      isInSight={at.isInSight}
       isSwitched={false}
-      place={place}
+      place={at.place}
       list={loops.list}
       problem={loops.problem}
       onRetry={loops.retry}
       readAgain={loops.readAgain}
+      push={push}
       api={api}
       creditUsd={100}
       isReloading={false}
@@ -75,6 +81,7 @@ function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: 
 }
 
 let setShown: (isShown: boolean) => void;
+let goTo: (at: { place: LoopsPlace; isInSight: boolean }) => void;
 
 function Page({ hasLoginEnded = false }) {
   const [isShown, setIsShown] = useState(true);
@@ -186,6 +193,23 @@ test('a failed read says so over the kept list, and Try again reads again', asyn
   expect(document.activeElement).toBe(region());
 });
 
+test('no device gets notifications, and the line says what that means for loops', async () => {
+  push = {
+    device: 'off',
+    settings: { devicesOn: 0, hideWords: false },
+    isOffUnasked: false,
+    canBeCounted: false,
+    leaveOff: vi.fn(),
+    turnOn: vi.fn(),
+    turnOff: vi.fn(),
+    turnOffOthers: vi.fn(),
+    setHideWords: vi.fn(),
+  } as unknown as Push;
+  await show([loopRow('3')]);
+  const line = 'No device gets notifications. What loops say shows only here.';
+  expect(screen.getByText(line)).toBeTruthy();
+});
+
 test('a login that ended is told over the list, with the way back in', async () => {
   api.readLoops.mockResolvedValue(loginEnded);
   await show();
@@ -265,6 +289,25 @@ test('a loop made after Back closed the form is told and read, and opens nothing
   expect(onOpenNewLoop).not.toHaveBeenCalled();
   expect(screen.getByRole('link', { name: 'Disk' })).toBeDefined();
 });
+
+test.each([
+  ['in the chat', false, 0],
+  ['at the list again', true, 1],
+])(
+  'a loop of a form that is laid aside, saved while the owner is %s',
+  async (_, isInSight, told) => {
+    await show([]);
+    let answer: (value: unknown) => void = () => {};
+    api.createLoop.mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+    await press('New loop');
+    await fillAndStart('Disk');
+    act(() => goTo({ place: {}, isInSight: false }));
+    if (isInSight) act(() => goTo({ place: {}, isInSight }));
+    await act(async () => answer({ ok: true, value: loop('9', { name: 'Disk' }) }));
+    expect(say).toHaveBeenCalledTimes(told);
+    expect(onOpenNewLoop).not.toHaveBeenCalled();
+  },
+);
 
 test.each([
   [
