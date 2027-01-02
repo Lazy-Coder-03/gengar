@@ -1,17 +1,23 @@
 import type { PushApi, PushSettings, SentDevice } from './push-api.ts';
 import { isSurelyNotSaved } from './reminder-row-presses.ts';
-import type { Answer } from './types.ts';
+import type { Answer, Failure } from './types.ts';
 
 /** Whether notifications reach this device, and if not, what stands in the way. */
 export type DeviceState = 'on' | 'off' | 'blocked' | 'not-supported' | 'not-on-home-screen';
 
 export const NOT_SAVED = 'Not saved. Try again.';
+const NOT_SAVED_LOGIN_ENDED = 'Not saved. Your login has ended.';
 const NOT_REACHED =
   'This browser did not reach its push service. Try again, or use another browser.';
 
 // As long as a request to the server. A browser that does not reach its push service can wait for
 // ever, and so does one whose worker never starts.
 const LONGEST_WAIT_MILLISECONDS = 20_000;
+
+/** Another try cannot help once the login has ended. */
+export function notSavedFor(failure: Failure): string {
+  return failure.kind === 'login-ended' ? NOT_SAVED_LOGIN_ENDED : NOT_SAVED;
+}
 
 /** Asks for nothing and tells of no failure: without the worker the page works as before. */
 export async function registerWorker(): Promise<ServiceWorkerRegistration | undefined> {
@@ -84,9 +90,13 @@ export async function turnOnPush(
   tellSending: () => void = () => undefined,
 ): Promise<string | undefined> {
   const registration = await registerWorker();
-  if (!registration) return NOT_SAVED;
+  if (!registration) {
+    // The file of the worker does not come after the end of the login either.
+    const answer = await api.readPush();
+    return answer.ok ? NOT_SAVED : notSavedFor(answer.failure);
+  }
   const settings = await api.readPush();
-  if (!settings.ok) return NOT_SAVED;
+  if (!settings.ok) return notSavedFor(settings.failure);
   const { publicKey } = settings.value;
   let subscription = await subscriptionNow();
   if (subscription && !isMadeWith(subscription, publicKey)) {
@@ -111,7 +121,7 @@ export async function turnOnPush(
   if (isSurelyNotSaved(answer.failure)) await letGo(subscription);
   else await forget(api, subscription);
   // A new device is refused only where there are too many, and the server says so.
-  return isRefusedDevice(answer) ? answer.failure.sentence : NOT_SAVED;
+  return isRefusedDevice(answer) ? answer.failure.sentence : notSavedFor(answer.failure);
 }
 
 const EXAMPLE = 'example';
@@ -120,7 +130,7 @@ const EXAMPLE = 'example';
 async function showExample(registration: ServiceWorkerRegistration) {
   try {
     await registration.showNotification('Notifications are on', {
-      body: 'Reminders come like this.',
+      body: 'Reminders and loops come like this.',
       icon: '/icon-192.png',
       tag: EXAMPLE, // so that there is never a second one
     });
@@ -154,7 +164,7 @@ export async function turnOffPush(api: PushApi): Promise<string | undefined> {
   }
   if (!subscription) return undefined;
   const answer = await api.turnOffDevice(subscription.endpoint);
-  if (!answer.ok) return NOT_SAVED;
+  if (!answer.ok) return notSavedFor(answer.failure);
   return (await letGo(subscription)) ? undefined : NOT_SAVED;
 }
 
@@ -172,9 +182,9 @@ export async function turnOffPushOfOthers(
     await letGo(subscription);
     return { device: 'off' };
   }
-  if (!kept.ok) return { problem: NOT_SAVED };
+  if (!kept.ok) return { problem: notSavedFor(kept.failure) };
   const answer = await api.turnOffOthers(subscription.endpoint);
-  return { problem: answer.ok ? undefined : NOT_SAVED };
+  return { problem: answer.ok ? undefined : notSavedFor(answer.failure) };
 }
 
 /** For a browser that gets none. Gives why it failed, or that this device is on meanwhile. */
@@ -184,7 +194,7 @@ export async function turnOffPushOfAll(
   // Another page can have turned it on, and the owner has not seen that.
   if ((await deviceState()) === 'on') return { device: 'on' };
   const answer = await api.turnOffAll();
-  return { problem: answer.ok ? undefined : NOT_SAVED };
+  return { problem: answer.ok ? undefined : notSavedFor(answer.failure) };
 }
 
 async function readSubscription(): Promise<PushSubscription | undefined> {

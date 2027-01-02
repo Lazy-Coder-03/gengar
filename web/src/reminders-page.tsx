@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import type { FormStep, RemindersPlace } from './chat-address.ts';
@@ -53,6 +53,9 @@ type RemindersPageProps = RemindersRead &
     onRetry(): void;
     /** While a form is open, also unseen, a new login would drop what was typed. */
     noteForm(isOpen: boolean): void;
+    /** The same for the setting of the quiet hours. */
+    noteSetting(isOpen: boolean): void;
+    hasLoginEnded: boolean; // anywhere in the app
     formStep: FormStep;
   };
 
@@ -80,6 +83,16 @@ export function RemindersPage(props: RemindersPageProps) {
     return () => noteForm(false);
   }, [isAnyForm, noteForm]);
 
+  const [isQuietOpen, setIsQuietOpen] = useState(false);
+  const { noteSetting } = props;
+  const noteQuietForm = useCallback(
+    (isOpen: boolean) => {
+      setIsQuietOpen(isOpen);
+      noteSetting(isOpen);
+    },
+    [noteSetting],
+  );
+
   const isFormOpen = formInSight !== undefined;
   // While the list shows, each of them is one that was laid aside.
   const formKeys = forms.map(({ key }) => key);
@@ -91,11 +104,15 @@ export function RemindersPage(props: RemindersPageProps) {
   }, [isFormOpen]);
 
   const sayInSight = useSayInSight(isInSight, props);
+  // Over a form, a bare Saved. of a setting would sound like the reminder that is being written.
+  const sayOfSetting = useSayInSight(isInSight && !isFormOpen, props);
   const rowPresses = useRowPresses({ ...props, say: sayInSight });
   const { presses: allPresses, press, last } = rowPresses;
   const unseen = useUnseenResult(place, isInSight, last?.number);
   // The way back in stands over the list, and until then no press can be tried again.
   const isLoginAwaited = problem === 'login-ended';
+  // Also where another request than the read of this list was refused.
+  const isLoginEnded = !isReloading && (props.hasLoginEnded || isLoginAwaited);
   const presses = isLoginAwaited ? keptOf(allPresses, isSaving) : allPresses;
   // Its row is no longer there to say it.
   const isChangedWithoutRow = Object.entries(presses).some(
@@ -123,8 +140,8 @@ export function RemindersPage(props: RemindersPageProps) {
   const failedPresses = keptOf(presses, (one) => !isSaving(one));
   const refusePressTooSoon = useRestAfterChange(
     JSON.stringify([
-      [drawnRows, shownProblem, isGone, open.id, failedPresses, isFormOpen],
-      [line, push?.device, push?.settings?.devicesOn],
+      [drawnRows, shownProblem, isLoginEnded, isGone, open.id, failedPresses, isFormOpen],
+      [line, push?.device, push?.settings?.devicesOn, push?.settings?.quietHours],
     ]),
   );
 
@@ -194,7 +211,7 @@ export function RemindersPage(props: RemindersPageProps) {
     const { activeElement } = document;
     if (activeElement !== document.body && !activeElement?.closest('[hidden]')) return;
     regionRef.current?.focus({ focusVisible: false });
-  }, [shownProblem, place, line]);
+  }, [shownProblem, isLoginEnded, place, line]);
 
   // The New reminder of an empty list goes when a reminder comes, and another stands over the list.
   const isListEmpty = list?.reminders.length === 0;
@@ -257,8 +274,9 @@ export function RemindersPage(props: RemindersPageProps) {
             />
           </div>
         ))}
-        {isInSight && !formInSight && (
-          <div className="all-memories">
+        {/* Kept under a form only for an open setting, so that what stands in it stays. */}
+        {isInSight && (!isFormOpen || isQuietOpen) && (
+          <div className="all-memories" hidden={isFormOpen}>
             <PageViewsRow
               view="reminders"
               onOpenView={props.onOpenView}
@@ -266,9 +284,9 @@ export function RemindersPage(props: RemindersPageProps) {
             >
               {!isListEmpty && newButton('all-memories-export')}
             </PageViewsRow>
-            {shownProblem && (
+            {(isLoginEnded || shownProblem) && (
               <div className="all-memories-notice">
-                {shownProblem === 'login-ended' ? (
+                {isLoginEnded ? (
                   <LoginEndedLine />
                 ) : (
                   <LoadFailure sentence="The reminders did not load." onRetry={onRetry} />
@@ -328,7 +346,9 @@ export function RemindersPage(props: RemindersPageProps) {
               <ReminderNotifications
                 push={push}
                 refusePressTooSoon={refusePressTooSoon}
-                say={props.say}
+                isLoginEnded={isLoginEnded}
+                noteForm={noteQuietForm}
+                say={sayOfSetting}
                 takeBack={props.takeBack}
               />
             )}

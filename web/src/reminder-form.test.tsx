@@ -78,6 +78,8 @@ function Reminders({ place }: { place: RemindersPlace | undefined }) {
       say={say}
       takeBack={takeBack}
       noteForm={noteForm}
+      noteSetting={() => {}}
+      hasLoginEnded={false}
       formStep={formStep}
     />
   );

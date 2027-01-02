@@ -29,6 +29,7 @@ import {
   RemindersPageLine,
 } from './reminders-page-line.tsx';
 import { useRestAfterChange } from './reminders-page-rest.ts';
+import { useSayInSight } from './reminders-page-say-in-sight.ts';
 import { withCodes } from './shown-characters.ts';
 import type { LoopsRead } from './use-loops.ts';
 import { useRestAfterMove } from './use-rest-after-move.ts';
@@ -69,7 +70,7 @@ type LoopsPageProps = LoopsRead &
     isReloading: boolean; // for a new login
     hasLoginEnded: boolean; // anywhere in the app
     visit: RefObject<LoopsVisit | undefined>;
-    /** While the limit for all loops is open, a new login would drop what was typed. */
+    /** While a setting of the list is open, a new login would drop what was typed. */
     noteForm(isOpen: boolean): void;
     /** The same for the form of a new loop, also while it is laid aside. */
     noteNewLoopForm(isOpen: boolean): void;
@@ -85,6 +86,8 @@ export function LoopsPage(props: LoopsPageProps) {
   const { list, problem, isReloading, onRetry, visit, isInSight, push } = props;
   const regionRef = useRef<HTMLDivElement>(null);
   const newLoop = useNewLoop(regionRef, props);
+  // Over the form of a new loop, a bare Saved. of a setting would sound like that loop.
+  const sayOfSetting = useSayInSight(isInSight && !newLoop.isInSight, props);
   const refusePressTooSoon = useRestAfterMove(regionRef);
   const holdRowPressRef = useRef<HoldRowPress>(null);
   // Nothing here takes a file, and without this the browser would open a dropped one.
@@ -100,7 +103,10 @@ export function LoopsPage(props: LoopsPageProps) {
   const drawnRows = useMemo(() => JSON.stringify(list?.loops), [list]);
   // For the part Notifications, whose checkbox the rest after a move does not know.
   const refusePressAfterChange = useRestAfterChange(
-    JSON.stringify([drawnRows, shownProblem, line, push?.device, push?.settings?.devicesOn]),
+    JSON.stringify([
+      [drawnRows, shownProblem, line],
+      [push?.device, push?.settings?.devicesOn, push?.settings?.quietHours],
+    ]),
   );
 
   useTopOfList(regionRef, props.place, isInSight && !newLoop.isInSight);
@@ -237,7 +243,7 @@ export function LoopsPage(props: LoopsPageProps) {
               readAgain={props.readAgain}
               onLoginEnded={props.onLoginEnded}
               noteForm={props.noteForm}
-              say={props.say}
+              say={sayOfSetting}
               takeBack={props.takeBack}
             />
           )}
@@ -245,7 +251,9 @@ export function LoopsPage(props: LoopsPageProps) {
             <ReminderNotifications
               push={push}
               refusePressTooSoon={refusePressAfterChange}
-              say={props.say}
+              isLoginEnded={isLoginEnded}
+              noteForm={props.noteForm}
+              say={sayOfSetting}
               takeBack={props.takeBack}
             />
           )}

@@ -6,11 +6,15 @@ import { createLoopsApiFake, loop, loopRow, loopsList } from './loops-api-fake.t
 import { LoopsPage, type LoopsVisit } from './loops-page.tsx';
 import type { LoopRow } from './loops-types.ts';
 import { loginEnded, noConnection } from './memories-api-fake.ts';
-import type { Push } from './push-device-state.ts';
+import { createPushApiFake } from './push-api-fake.ts';
+import { installPushBrowser, removePushBrowser } from './push-device-fake.ts';
+import { type Push, usePush } from './push-device-state.ts';
 import { useLoops } from './use-loops.ts';
 
 let api: ReturnType<typeof createLoopsApiFake>;
-let push: Push | undefined;
+// None where the page has nothing about notifications.
+let pushApi: ReturnType<typeof createPushApiFake> | undefined;
+let givenPush: Push | undefined; // in the place of one that the api answers for
 let isReloading = false;
 const say = vi.fn();
 const takeBack = vi.fn();
@@ -23,7 +27,8 @@ const onOpenView = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   api = createLoopsApiFake();
-  push = undefined;
+  pushApi = undefined;
+  givenPush = undefined;
   isReloading = false;
   HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal(
@@ -48,10 +53,13 @@ async function pass(milliseconds: number) {
 
 const place: LoopsPlace = {};
 
+const noPushApi = createPushApiFake();
+
 function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: boolean }) {
   const loops = useLoops(api, place, () => {});
   const [at, setAt] = useState({ place, isInSight: true });
   goTo = setAt;
+  const push = usePush(pushApi ?? noPushApi, place, () => {});
   const visit = useRef<LoopsVisit>(undefined);
   if (!isShown) return null;
   return (
@@ -63,9 +71,9 @@ function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: 
       problem={loops.problem}
       onRetry={loops.retry}
       readAgain={loops.readAgain}
-      push={push}
       api={api}
       creditUsd={100}
+      push={givenPush ?? (pushApi && push)}
       isReloading={isReloading}
       hasLoginEnded={hasLoginEnded}
       visit={visit}
@@ -227,9 +235,9 @@ test('while the page loads anew for a login, no failure is told', async () => {
 });
 
 test('no device gets notifications, and the line says what that means for loops', async () => {
-  push = {
+  givenPush = {
     device: 'off',
-    settings: { devicesOn: 0, hideWords: false },
+    settings: { devicesOn: 0, hideWords: false, quietHours: null },
     isOffUnasked: false,
     canBeCounted: false,
     leaveOff: vi.fn(),
@@ -525,4 +533,90 @@ test('steady taps on a row that moved are held anew each time', async () => {
     await pass(400);
     expect(tap()).toBe(1);
   });
+});
+
+/** How often the app was told of an open setting or form, less how often of a closed one. */
+function openCount() {
+  return noteForm.mock.calls.reduce((count, [isOpen]) => count + (isOpen ? 1 : -1), 0);
+}
+
+test('with two settings open, closing one leaves the other noted', async () => {
+  pushApi = createPushApiFake();
+  installPushBrowser();
+  try {
+    await show([]);
+    await pass(400);
+    await press('Change');
+    await pass(400);
+    await press('Set quiet hours');
+    expect(openCount()).toBe(2);
+    await pass(400);
+    const form = screen.getByRole('form', { name: 'Quiet hours' });
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+    expect(openCount()).toBe(1);
+    expect(screen.getByRole('form', { name: 'Limit for all loops' })).toBeDefined();
+  } finally {
+    removePushBrowser();
+  }
+});
+
+test('a read of the limit from before a lost save does not close the setting', async () => {
+  await show([]);
+  await pass(400);
+  await press('Change');
+  await pass(400);
+  // The read of the minute is under way as Save is pressed, and it brings the amount that is sent.
+  let answerOld: (value: unknown) => void = () => {};
+  api.readLoops.mockReturnValueOnce(new Promise((resolve) => (answerOld = resolve)) as never);
+  await pass(60_000);
+  api.readLoops.mockResolvedValue(noConnection);
+  api.setLimitForAll.mockResolvedValue(noConnection);
+  fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '30' } });
+  await press('Save');
+  const old = loopsList([]);
+  if (old.ok) old.value.all = { ...old.value.all, limitUsd: 30 };
+  await act(async () => answerOld(old));
+  await pass(0);
+  expect(screen.getByRole('form', { name: 'Limit for all loops' })).toBeDefined();
+});
+
+test('what the quiet hours did is not told over the form of a new loop', async () => {
+  pushApi = createPushApiFake();
+  const quietHours = { from: '22:00', to: '07:00' };
+  pushApi.readPush.mockResolvedValue({
+    ok: true,
+    value: { publicKey: 'BAEC', hideWords: false, devicesOn: 1, quietHours },
+  });
+  const { promise, resolve } = Promise.withResolvers<{ ok: true; value: undefined }>();
+  pushApi.setQuietHours.mockReturnValueOnce(promise);
+  installPushBrowser();
+  try {
+    await show([]);
+    await pass(400);
+    await press('Turn off, quiet hours');
+    await pass(400);
+    await press('New loop');
+    say.mockClear();
+    await act(async () => resolve({ ok: true, value: undefined }));
+    await pass(400);
+    expect(say).not.toHaveBeenCalled();
+  } finally {
+    removePushBrowser();
+  }
+});
+
+test('what the limit for all loops did is not told over the form of a new loop', async () => {
+  await show([]);
+  await pass(400);
+  await press('Change');
+  await pass(400);
+  const { promise, resolve } = Promise.withResolvers<{ ok: true; value: undefined }>();
+  api.setLimitForAll.mockReturnValueOnce(promise);
+  await press('Save');
+  await pass(400);
+  await press('New loop');
+  say.mockClear();
+  await act(async () => resolve({ ok: true, value: undefined }));
+  await pass(400);
+  expect(say).not.toHaveBeenCalled();
 });

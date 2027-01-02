@@ -101,11 +101,17 @@ async function standInForPush(page: Page, browser: Browser) {
 
 /** Answers for the server, which has this many devices on and keeps what it is told. */
 async function answerServer(page: Page, devicesOn: number, reminders: object[] = [COMING]) {
-  const settings = { publicKey: PUBLIC_KEY, hideWords: false, devicesOn };
+  const quietHours = { from: '22:00', to: '07:00' };
+  const settings = { publicKey: PUBLIC_KEY, hideWords: false, devicesOn, quietHours };
   const sent: string[] = [];
   await page.route('**/api/reminders', (route) =>
     route.fulfill({ json: { nowWords: 'Thu 31 Dec 2026, 18:04', reminders } }),
   );
+  await page.route('**/api/loops**', (route) => {
+    const line = '$3.10 of $50.00 used this month. The next month starts on Mon 1 Feb 2027.';
+    const all = { usedUsd: 3.1, limitUsd: 50, line };
+    return route.fulfill({ json: { loops: [], all, zoneLine: 'Times are Kolkata time.' } });
+  });
   await page.route(/\/api\/push(\/|$)/, (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -241,11 +247,12 @@ for (const { name, browser, devicesOn, words } of STATES) {
       await page.evaluate((size) => {
         document.documentElement.style.fontSize = size;
       }, textSize);
-      const choice = page.getByText('Hide the words of a reminder', { exact: true });
+      const choice = page.getByText('Hide the words in notifications', { exact: true });
       for (const shown of [
         ...words.map((one) => region(page).getByText(one, { exact: true }).last()),
         choice,
         region(page).getByText(/^A locked phone can show the words\./),
+        region(page).getByText(/^Quiet from 22:00 to 07:00[.,]/),
       ]) {
         await shown.scrollIntoViewIfNeeded();
         await expect(shown).toBeInViewport({ ratio: 1 });
@@ -366,7 +373,9 @@ test('a device that is on shows one notification as an example, until it is off'
   await expect(part(page).getByText(ON)).toBeVisible();
   // Asked for the list while it still shows a new one, Chrome can lose that one.
   await page.waitForTimeout(300);
-  expect(await shownBy(page)).toEqual(['Notifications are on: Reminders come like this.']);
+  expect(await shownBy(page)).toEqual([
+    'Notifications are on: Reminders and loops come like this.',
+  ]);
   await waitForPause(page);
   await part(page).getByRole('button', { name: 'Turn off', exact: true }).click();
   await expect(part(page).getByText(OFF)).toBeVisible();
@@ -418,8 +427,10 @@ test('a button keeps its height while it saves, and the focus after it is in sig
   const before = await heightOf(others);
   // From the keyboard, so that the focus shows its ring.
   await region(page).getByRole('checkbox').focus();
-  await page.keyboard.press('Tab');
-  await expect(others).toBeFocused();
+  for (const name of ['Change', 'Turn off, quiet hours', 'Turn off on the others']) {
+    await page.keyboard.press('Tab');
+    await expect(region(page).getByRole('button', { name, exact: true })).toBeFocused();
+  }
   await page.keyboard.press('Enter');
   const saving = region(page).getByRole('button', { name: 'Saving' });
   await expect(saving).toBeVisible();
@@ -454,7 +465,7 @@ test('the words are hidden with the press, and a press that failed is in sight',
   await standInForPush(page, { permission: 'granted', isSubscribed: true });
   const { settings } = await answerServer(page, 1);
   await openByLink(page);
-  const choice = region(page).getByRole('checkbox', { name: 'Hide the words of a reminder' });
+  const choice = region(page).getByRole('checkbox', { name: 'Hide the words in notifications' });
   await choice.click();
   await expect.poll(() => settings.hideWords).toBe(true);
   await expect(choice).toBeChecked();
@@ -467,3 +478,59 @@ test('the words are hidden with the press, and a press that failed is in sight',
   await expect(alert).toBeInViewport({ ratio: 1 });
   await expect(choice).toBeChecked();
 });
+
+const HINT =
+  'A locked phone can show the words. With this on, a notification only says when a reminder was ' +
+  'due, or that a loop needs you. This holds for all your devices.';
+
+for (const { width, height, textSize } of [
+  { width: 390, height: 844, textSize: '100%' },
+  { width: 320, height: 640, textSize: '200%' },
+]) {
+  const label = `${width} px, ${textSize}`;
+
+  /** The words of the part at this view, as the owner comes to it. */
+  async function wordsOfPart(page: Page, view: 'Reminders' | 'Loops') {
+    await page.goto(view === 'Reminders' ? '/reminders' : '/loops');
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    const shown = page.locator('main').getByRole('group', { name: view, exact: true });
+    const own = shown.locator('.reminder-notifications');
+    await expect(own.getByRole('checkbox')).toBeVisible();
+    await own.scrollIntoViewIfNeeded();
+    return own;
+  }
+
+  test(`on both views, ${label}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await standInForPush(page, { permission: 'default' });
+    await answerServer(page, 1);
+    const words: (string | null)[] = [];
+    for (const view of ['Reminders', 'Loops'] as const) {
+      const own = await wordsOfPart(page, view);
+      words.push(await own.textContent());
+      expect(await own.evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
+    }
+    expect(words[1]).toBe(words[0]);
+    expect(words[0]).toContain('Quiet from 22:00 to 07:00.');
+  });
+
+  test(`the words, ${label}`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height });
+    await context.grantPermissions(['notifications']);
+    await standInForPush(page, { permission: 'default' });
+    await answerServer(page, 0);
+    const own = await wordsOfPart(page, 'Loops');
+    const choice = own.getByRole('checkbox', { name: 'Hide the words in notifications' });
+    await expect(choice).toHaveAccessibleDescription(HINT);
+    await waitForPause(page);
+    await own.getByRole('button', { name: 'Turn on notifications' }).click();
+    await expect(own.getByText(ON)).toBeVisible();
+    // Asked for the list while it still shows a new one, Chrome can lose that one.
+    await page.waitForTimeout(300);
+    expect(await shownBy(page)).toEqual([
+      'Notifications are on: Reminders and loops come like this.',
+    ]);
+  });
+}

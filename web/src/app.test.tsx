@@ -13408,10 +13408,48 @@ describe('the two views of reminders and loops', () => {
     }
   });
 
+  test('an ended login is still told on the reminders once the quiet hours are closed', async () => {
+    await openPage('/reminders');
+    await waitForButton();
+    await press(button('Set quiet hours'));
+    pushApi.setQuietHours.mockResolvedValue(loginEnded);
+    await waitForButton();
+    await press(button('Save'));
+    expect(screen.getAllByRole('alert')[0]?.textContent).toContain(
+      'Logging in here drops what you typed.',
+    );
+    fireEvent.keyDown(button('Cancel'), { key: 'Escape' });
+    await settle();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('Your login has ended.');
+    expect(screen.getByRole('button', { name: 'Log in again' })).toBeDefined();
+  });
+
+  test('a Turn off of the quiet hours with an ended login says so, with the way back in', async () => {
+    const hours = { from: '22:00', to: '07:00' };
+    pushApi.readPush.mockResolvedValue(
+      ok({ publicKey: PUBLIC_KEY, hideWords: false, devicesOn: 1, quietHours: hours }),
+    );
+    await openPage('/reminders');
+    await waitForButton();
+    await press(button('New reminder'));
+    fireEvent.change(screen.getByLabelText('What'), { target: { value: 'Oil the hinges' } });
+    await tap('/loops/3');
+    await goBack('/reminders');
+    await waitForButton();
+    pushApi.setQuietHours.mockResolvedValue(loginEnded);
+    pushApi.readPush.mockResolvedValue(loginEnded);
+    await press(button('Turn off, quiet hours'));
+    expect(reload).not.toHaveBeenCalled();
+    const words = screen.getAllByRole('alert').map((one) => one.textContent);
+    expect(words).toContain('Not saved. Your login has ended.');
+    expect(screen.getByRole('button', { name: 'Log in again' })).toBeDefined();
+  });
+
   test('the part Notifications is one and the same on both, and leads from the line', async () => {
     installPushBrowser();
     pushApi.readPush.mockResolvedValue(
-      ok({ publicKey: PUBLIC_KEY, hideWords: false, devicesOn: 0 }),
+      ok({ publicKey: PUBLIC_KEY, hideWords: false, devicesOn: 0, quietHours: null }),
     );
     try {
       await openPage('/reminders');

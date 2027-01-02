@@ -17,6 +17,7 @@ const FULL = refusedDevice(
   'Not turned on: 10 devices get notifications already. Turn one off first.',
 );
 const NOT_SAVED = 'Not saved. Try again.';
+const NOT_SAVED_LOGIN = 'Not saved. Your login has ended.';
 const NOT_REACHED =
   'This browser did not reach its push service. Try again, or use another browser.';
 const OTHER_KEY = PUBLIC_KEY.replace('BAEC', 'BAED');
@@ -301,7 +302,11 @@ describe('turning on', () => {
   test('one notification shows how reminders come, and none at a visit', async () => {
     const { showNotification } = installPushBrowser({ permission: 'granted' });
     expect(await turnOnPush(api)).toBeUndefined();
-    const example = { body: 'Reminders come like this.', icon: '/icon-192.png', tag: 'example' };
+    const example = {
+      body: 'Reminders and loops come like this.',
+      icon: '/icon-192.png',
+      tag: 'example',
+    };
     expect(showNotification.mock.calls).toEqual([['Notifications are on', example]]);
     expect(await keepPushDevice(api)).toBe('on');
     expect(showNotification).toHaveBeenCalledOnce();
@@ -367,7 +372,7 @@ describe('the example, once the device is off', () => {
     const browser = await turnOnBesideReminder();
     api.readPush.mockResolvedValue({
       ok: true,
-      value: { publicKey: OTHER_KEY, hideWords: false, devicesOn: 1 },
+      value: { publicKey: OTHER_KEY, hideWords: false, devicesOn: 1, quietHours: null },
     });
     expect(await keepPushDevice(api)).toBe('on');
     await vi.waitFor(() => expect(browser.getNotifications).toHaveBeenCalled());
@@ -561,4 +566,52 @@ describe('a browser that does not answer', () => {
     expect(await afterWait(turnOffPush(api))).toBe(NOT_SAVED);
     expect(api.turnOffDevice).toHaveBeenCalledOnce();
   });
+});
+
+test.each<[string, () => Promise<unknown>, unknown]>([
+  [
+    'turning on, at the device',
+    () => {
+      api.turnOnDevice.mockResolvedValue(loginEnded);
+      return turnOnPush(api);
+    },
+    NOT_SAVED_LOGIN,
+  ],
+  [
+    'turning on, at the settings',
+    () => {
+      api.readPush.mockResolvedValue(loginEnded);
+      return turnOnPush(api);
+    },
+    NOT_SAVED_LOGIN,
+  ],
+  [
+    'turning on, where the worker does not come',
+    () => {
+      browserHas({ register: () => Promise.reject(new TypeError('The login has ended')) });
+      api.readPush.mockResolvedValue(loginEnded);
+      return turnOnPush(api);
+    },
+    NOT_SAVED_LOGIN,
+  ],
+  [
+    'turning off the others',
+    () => {
+      api.turnOnDevice.mockResolvedValue(loginEnded);
+      return turnOffPushOfOthers(api);
+    },
+    { problem: NOT_SAVED_LOGIN },
+  ],
+  [
+    'turning off all',
+    () => {
+      installPushBrowser({ permission: 'denied' });
+      api.turnOffAll.mockResolvedValue(loginEnded);
+      return turnOffPushOfAll(api);
+    },
+    { problem: NOT_SAVED_LOGIN },
+  ],
+])('an ended login is named: %s', async (_, send, expected) => {
+  installPushBrowser({ permission: 'granted' }).subscribe(PUBLIC_KEY);
+  expect(await send()).toEqual(expected);
 });

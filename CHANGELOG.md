@@ -5,6 +5,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 ## Unreleased
 
 - When the answer to a change of the limit for all loops is lost, the page looks by itself and says `Saved.` once it sees that it was. Save and Cancel come into view as you open it (#636).
+- Quiet hours are on the page, under Notifications at the foot of the reminders and the loops: see, change or turn off the hours in which loops tell you nothing. Reminders still come then (#637).
 
 ## 0.10.0 (2027-01-02)
 

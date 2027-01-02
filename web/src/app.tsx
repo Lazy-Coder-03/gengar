@@ -1502,6 +1502,8 @@ export function App(props: AppProps) {
               say={statusLine.say}
               takeBack={statusLine.takeBack}
               noteForm={reminderForms.note}
+              noteSetting={noteForm}
+              hasLoginEnded={login.notice !== undefined}
               formStep={address.formStep}
             />
           )}
