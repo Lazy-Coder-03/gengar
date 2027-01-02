@@ -5416,7 +5416,9 @@ test('the view shows no failure while the page loads anew for a login', async ()
   expect(loginNotice()).toBeNull();
   expect(column().queryByText('The list did not load.')).toBeNull();
   expect(
-    column().getByText('These run without asking, in every chat that has read no code.'),
+    column().getByText(
+      'These run without asking, in every chat and every run of a loop that has read no code.',
+    ),
   ).toBeDefined();
 });
 
