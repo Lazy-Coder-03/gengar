@@ -5,6 +5,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 ## Unreleased
 
 - A reply that is cut off, such as by a restart, or that fails without telling its cost now counts in the month's credit with an estimate, at least 1 cent. The chat's cost then says `about` (#582).
+- Loops are on the page: under Reminders and loops in the chat list you make a loop, see what it said and what it cost, answer a command that waits, and pause, change or delete it. A tap on a loop's notification opens the loop or its run (#628).
 
 ## 0.9.1 (2027-01-01)
 

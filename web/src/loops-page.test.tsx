@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode, useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { LoopsPlace } from './chat-address.ts';
@@ -15,6 +15,7 @@ const noteForm = vi.fn();
 const formStep = { add: vi.fn(), leave: vi.fn() };
 const onOpenLoop = vi.fn();
 const onOpenNewLoop = vi.fn();
+const onOpenView = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -48,6 +49,9 @@ function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: 
   if (!isShown) return null;
   return (
     <LoopsPage
+      isInSight={true}
+      isSwitched={false}
+      place={place}
       list={loops.list}
       problem={loops.problem}
       onRetry={loops.retry}
@@ -58,12 +62,14 @@ function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: 
       hasLoginEnded={hasLoginEnded}
       visit={visit}
       noteForm={noteForm}
+      noteNewLoopForm={noteForm}
       formStep={formStep}
       say={say}
       takeBack={takeBack}
       onLoginEnded={() => {}}
       onOpenLoop={onOpenLoop}
       onOpenNewLoop={onOpenNewLoop}
+      onOpenView={onOpenView}
     />
   );
 }
@@ -128,9 +134,11 @@ test('the parts in their order, each under its heading, and the limit at the foo
     'Limit for all loops',
   ]);
   const links = within(region()).getAllByRole('link');
-  expect(links.map((one) => one.getAttribute('href'))).toEqual(
-    ['1', '2', '6', '3', '4', '5'].map((id) => `/loops/${id}`),
-  );
+  expect(links.map((one) => one.getAttribute('href'))).toEqual([
+    '/reminders',
+    '/loops',
+    ...['1', '2', '6', '3', '4', '5'].map((id) => `/loops/${id}`),
+  ]);
   expect(screen.getAllByRole('list')).toHaveLength(5);
 });
 
@@ -302,6 +310,26 @@ test.each([
   expect(say).not.toHaveBeenCalled();
   expect(onOpenNewLoop).not.toHaveBeenCalled();
   expect(api.readLoops).toHaveBeenCalledOnce();
+});
+
+test('the row of the views stands over every state of the list', async () => {
+  const views = () => within(region()).getAllByRole('link').slice(0, 2);
+  const rowIsFirst = () =>
+    document
+      .querySelector('.all-memories:not([hidden])')
+      ?.firstElementChild?.contains(views()[0] as Node);
+  api.readLoops.mockReturnValue(new Promise(() => {}));
+  await show();
+  expect(rowIsFirst()).toBe(true);
+  cleanup();
+  await show([]);
+  expect(rowIsFirst()).toBe(true);
+  cleanup();
+  api.readLoops.mockResolvedValue(noConnection);
+  await show();
+  expect(rowIsFirst()).toBe(true);
+  fireEvent.click(views()[0] as HTMLElement);
+  expect(onOpenView).toHaveBeenCalledExactlyOnceWith('reminders');
 });
 
 test('a press on a row notes the place and opens the loop', async () => {

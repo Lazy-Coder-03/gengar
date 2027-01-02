@@ -215,7 +215,7 @@ test('what scrolls takes the focus on arrival, which stays where it went after t
 test('a row that took the focus on arrival keeps it', () => {
   const { container } = render(
     frame({
-      isAtReminders: true,
+      page: { name: 'Reminders', heading: 'Reminders and loops' },
       children: (
         <div className="memories-page" tabIndex={-1}>
           <div className="row" ref={(row) => row?.focus()} tabIndex={-1} />
@@ -288,8 +288,41 @@ test('Back to chat stands at the right at every width', () => {
   expect(wideRules).not.toContain('.frame-back-to-chat');
 });
 
-test('the bar of the memories wraps, so that no text size cuts its words', () => {
-  expect(styleRule('.frame-bar-contents[data-shows="memories"]')).toContain('flex-wrap: wrap;');
+test('a title of the page itself breaks between its words, and is never cut', () => {
+  expect(styleRule('.frame-bar-contents[data-title="whole"]')).toContain('flex-wrap: wrap;');
+  expect(styleRule('.frame-bar-contents[data-title="whole"]')).toContain('row-gap: 0;');
+  const title = styleRule('.frame-bar-contents[data-title="whole"] .frame-title');
+  expect(title).toContain('flex: 1 1 0;');
+  // Until its longest word fits no more, Back to chat stands beside it.
+  expect(title).toContain('min-width: min-content;');
+  const words = styleRule('.frame-bar-contents[data-title="whole"] .frame-title bdi');
+  expect(words).toContain('white-space: normal;');
+});
+
+test.each<[string, Partial<ComponentProps<typeof Frame>>, string]>([
+  ['the memories', { memories: { view: 'auto' } }, 'whole'],
+  ['the reminders', { page: { name: 'Reminders', heading: 'Reminders and loops' } }, 'whole'],
+  ['a chat', { title: 'Repot the fern' }, 'cut'],
+  ['a run', { page: { name: 'Run', heading: 'Disk', isNamedByOwner: true } }, 'cut'],
+])('the title of %s', (_, props, title) => {
+  render(frame(props));
+  const contents = document.querySelector<HTMLElement>('.frame-bar-contents');
+  expect(contents?.dataset.title).toBe(title);
+});
+
+test('the focus goes to the page in sight, and not to one that is kept unseen before it', () => {
+  render(
+    frame({
+      page: { name: 'Loop', heading: 'Reminders and loops' },
+      children: (
+        <>
+          <section className="memories-page" aria-label="Kept" tabIndex={-1} hidden />
+          <section className="memories-page" aria-label="Loop" tabIndex={-1} />
+        </>
+      ),
+    }),
+  );
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Loop' }));
 });
 
 test('a page of its own name in the place of the chat has its title, link and heading', () => {
@@ -312,7 +345,9 @@ test('a page of its own name in the place of the chat has its title, link and he
 
 test('a page over the chat can lead back to another place than the chat', () => {
   const backButton = <button type="button">Back to loop</button>;
-  render(frame({ page: { name: 'Run', heading: 'Free disk space', backButton } }));
+  render(
+    frame({ page: { name: 'Run', heading: 'Free disk space', isNamedByOwner: true, backButton } }),
+  );
   expect(document.title).toBe('Run – Gengar');
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Free disk space');
   // It is the owner's own name, which a browser that translates the page leaves as it is.

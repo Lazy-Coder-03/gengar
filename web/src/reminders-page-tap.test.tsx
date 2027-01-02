@@ -124,7 +124,7 @@ test('a tap over a form shows the row, and its button brings back what was typed
   await goTo({});
   expect(screen.queryByRole('button', { name: 'New reminder' })).toBeNull();
   const button = screen.getByRole('button', { name: 'Go on with the new reminder' });
-  expect(button.parentElement?.dataset.stays).toBe('true');
+  expect(button.closest<HTMLElement>('.page-views-row')?.dataset.stays).toBe('true');
   await press('Go on with the new reminder');
   expect(words().value).toBe('Repot the fern');
   expect(document.activeElement).toBe(words());

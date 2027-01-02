@@ -1,7 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { RemindersPlace } from './chat-address.ts';
+import type { LoopsPlace, RemindersPlace } from './chat-address.ts';
 import type { PressResult } from './reminder-row-presses.ts';
 import type { Reminder } from './reminders-types.ts';
+
+/** Where a page can be while a form of it is open or laid aside. */
+type PagePlace = RemindersPlace | LoopsPlace;
 
 /** In the place of the list, until it is left or another address is opened. */
 export type OpenForm = {
@@ -16,8 +19,8 @@ export type OpenForm = {
  * The form in sight, and those that a tap on a notification has laid aside. These stay unseen with
  * what was typed in them, until the same form is opened again. Any other step drops the one in sight.
  */
-export function useForms(place: RemindersPlace) {
-  const [state, setState] = useState({ place, forms: [] as OpenForm[] });
+export function useForms<Form extends { key: string; place: PagePlace }>(place: PagePlace) {
+  const [state, setState] = useState({ place, forms: [] as Form[] });
   let { forms } = state;
   if (state.place !== place) {
     if (!place.isFromTap) forms = forms.filter((one) => one.place !== state.place);
@@ -37,7 +40,7 @@ export function useForms(place: RemindersPlace) {
     forms,
     formInSight: forms.find((one) => one.place === place),
     /** Brings back the one that was laid aside, where there is one. */
-    open(form: OpenForm) {
+    open(form: Form) {
       setState((before) => {
         const others = before.forms.filter(({ key }) => key !== form.key);
         return { ...before, forms: [...others, form] };
@@ -45,7 +48,7 @@ export function useForms(place: RemindersPlace) {
     },
     drop,
     /** The place where the form is in sight now, if it is. */
-    placeInSight(key: string): RemindersPlace | undefined {
+    placeInSight(key: string): PagePlace | undefined {
       const { place: placeNow, forms: formsNow } = latestRef.current;
       return formsNow.some((one) => one.key === key && one.place === placeNow)
         ? placeNow

@@ -819,9 +819,9 @@ test('where the row is gone by then, what scrolls takes the focus', async () => 
   expect(document.activeElement).toBe(region());
 });
 
-test('without a reminder the quiet button stands under the sentence, and no row over it', async () => {
+test('without a reminder the quiet button stands under the sentence, and none in the row over it', async () => {
   await open();
-  expect(region().textContent).toBe('No reminders yet.New reminder');
+  expect(region().textContent).toBe('RemindersLoopsNo reminders yet.New reminder');
   expect(button('New reminder').className).toContain('quiet-button');
 });
 

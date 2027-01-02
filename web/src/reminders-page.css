@@ -31,32 +31,3 @@
     z-index: 1;
   }
 }
-
-/* The way to what was typed stays in sight, as wide as the column with its padding. */
-.reminders-page > .all-memories > .reminders-page-row[data-stays] {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  margin-inline: calc(-1 * var(--space-16));
-  padding-inline: var(--space-16);
-  background: var(--color-page);
-}
-
-/* Its two lines on a small screen with large text end where the rows do. */
-.reminders-page-row[data-stays] > .reminders-page-new {
-  text-align: right;
-}
-
-/* Under it. Where a notice stays in sight, the button has one line. */
-.reminders-page > .all-memories > .reminders-page-row[data-stays] + .all-memories-notice {
-  top: calc(max(44px, 1.5rem) + 2 * var(--space-4));
-}
-
-/* A control that takes the focus is not hidden under it, also where the button has two lines. */
-.reminders-page:has(.reminders-page-row[data-stays]) {
-  scroll-padding-top: calc(max(44px, 3rem) + 2 * var(--space-4));
-}
-
-.reminders-page:has(.reminders-page-row[data-stays]):has(.all-memories-notice) {
-  scroll-padding-top: min(8rem + 3.5rem, 50dvh);
-}

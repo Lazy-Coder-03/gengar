@@ -12,7 +12,10 @@ export function listenForTaps() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', takeTap);
 }
 
-/** Calls `onTap` with the address of the reminder when the worker tells of a tap on a notification. */
+/**
+ * Calls `onTap` with the address of the reminder, the loop or the run when the worker tells of a tap on
+ * a notification.
+ */
 export function useTapOnNotification(onTap: (address: string) => void) {
   const tell = useEffectEvent(onTap);
   useEffect(() => {

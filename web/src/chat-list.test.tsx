@@ -52,7 +52,7 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
       onMove={() => {}}
       onOpenMenu={() => {}}
       isAtMemories={false}
-      isAtReminders={false}
+      isAtRemindersOrLoops={false}
       onOpenChat={() => {}}
       onOpenMemories={() => {}}
       onOpenReminders={() => {}}
@@ -439,7 +439,7 @@ test.each(['Archived', 'Always allowed commands', 'Back'])(
 
 test.each([
   ['Memories', '/memories', 'onOpenMemories'],
-  ['Reminders', '/reminders', 'onOpenReminders'],
+  ['Reminders and loops', '/reminders', 'onOpenReminders'],
 ])('%s is a link that opens them here, or in a new tab with a modifier key', (name, href, prop) => {
   const onOpen = vi.fn();
   render(list({ [prop]: onOpen }));
@@ -455,14 +455,14 @@ test.each([
 
 test.each([
   ['Memories', { isAtMemories: true }],
-  ['Reminders', { isAtReminders: true }],
+  ['Reminders and loops', { isAtRemindersOrLoops: true }],
 ])('at their page the link %s alone is marked as open', (name, place) => {
   render(list(place));
   const link = screen.getByRole('link', { name });
   expect(screen.getAllByRole('link', { current: 'page' })).toEqual([link]);
 });
 
-test.each(['Memories', 'Reminders'])('a press on %s closes the drawer', (name) => {
+test.each(['Memories', 'Reminders and loops'])('a press on %s closes the drawer', (name) => {
   const onClose = vi.fn();
   HTMLDialogElement.prototype.showModal = vi.fn();
   render(
@@ -479,7 +479,7 @@ test('the foot has Reminders, Memories, the first meeting, Archived and Always a
   const foot = footButton().parentElement as HTMLElement;
   const rows = Array.from(foot.querySelectorAll('.chat-list-foot-row'));
   expect(rows.map((row) => row.textContent)).toEqual([
-    'Reminders',
+    'Reminders and loops',
     'Memories',
     'Start the first meeting',
     'Archived',
