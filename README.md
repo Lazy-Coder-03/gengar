@@ -1115,7 +1115,7 @@ A device has no tie to the login: it stays on after its login has ended and goes
 | 400 | `The choice must be { hideWords }: true or false` |
 | 400 | `Quiet hours must be { from, to }: times of day such as 22:00 and 07:00, or { off: true }` |
 | 400 | `This time does not exist. A time is written as 09:00.` |
-| 400 | `From and To are the same. Turn quiet hours off instead.` |
+| 400 | `From and To are the same. Choose two different times.` |
 | 400 | `Not turned on: the address of this device is not one of a push service.` |
 | 400 | `Not turned on: the keys of this device are not usable.` |
 | 409 | `Not turned on: this device was turned off.` |

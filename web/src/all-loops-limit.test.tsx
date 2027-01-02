@@ -172,3 +172,44 @@ test('a limit read anew while the setting is open leaves the field as it was', a
   expect(screen.getByText(line('$30.00'))).toBeTruthy();
   expect(field().value).toBe('50');
 });
+
+test.each([
+  ['closes with Saved. where the read brings the amount that was sent', '30', false],
+  ['stays open where the read brings another amount', '40', true],
+])('a save whose answer is lost %s', async (_, sent, staysOpen) => {
+  api.setLimitForAll.mockResolvedValue({
+    ok: false,
+    failure: { kind: 'refused', status: 502, sentence: '', body: undefined },
+  });
+  await show();
+  await press('Change');
+  fireEvent.change(field(), { target: { value: sent } });
+  await press('Save');
+  await pass(0);
+  expect(screen.queryByRole('spinbutton') !== null).toBe(staysOpen);
+});
+
+test('a lost save of the amount on show stays open until a read brings it again', async () => {
+  api.setLimitForAll.mockResolvedValue({ ok: false, failure: { kind: 'no-connection' } });
+  // A read that fails keeps what was read before.
+  const view = render(
+    <StrictMode>
+      <Page creditUsd={100} next={first} />
+    </StrictMode>,
+  );
+  await pass(400);
+  await press('Change');
+  await press('Save');
+  await pass(0);
+  // The page is drawn again, with nothing read.
+  view.rerender(
+    <StrictMode>
+      <Page creditUsd={90} next={first} />
+    </StrictMode>,
+  );
+  await pass(0);
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Whether it was saved is not known. Press Save again.',
+  );
+  expect(screen.getByRole('spinbutton')).toBeTruthy();
+});

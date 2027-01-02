@@ -14,6 +14,7 @@ import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { showFromStart } from './memory-correction.tsx';
+import { isInSight } from './memory-pin.tsx';
 import type { StatusLineWords } from './one-memory.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import { useTakesLong } from './remembered-line.tsx';
@@ -41,8 +42,12 @@ type SettingInPlaceProps = StatusLineWords & {
   // Drawn while the setting is open. What they hold is taken as they come, and read by their names.
   fields(isSaving: boolean): ReactNode;
   save(values: FormData): Promise<Answer<undefined>>;
+  /** What the page read last, which the sentence is made from. Each read that worked gives another. */
+  lastRead: unknown;
   /** The page reads what is saved, and gives the new sentence. */
   readAgain(): Promise<void>;
+  /** Whether what these fields held is what the page now shows as saved. */
+  showsSaved(values: FormData): boolean;
   onLoginEnded(): void;
   noteForm(isOpen: boolean): void;
 };
@@ -60,12 +65,16 @@ export function SettingInPlace(props: SettingInPlaceProps) {
   const [isStored, setIsStored] = useState(false);
   // An answer of this opening was lost, so the server can have more than the page shows.
   const isAnswerLostRef = useRef(false);
+  // What was sent and got no answer, while the fields still hold it, and what was read by then.
+  const lostRef = useRef<{ values: FormData; readBefore: unknown }>(undefined);
+  const lastReadRef = useRef(props.lastRead);
   // Goes up when the fields go, so that a late end of a read leaves a later opening alone.
   const openingRef = useRef(0);
   // Goes up when the fields are to take what was read anew.
   const [drawNumber, setDrawNumber] = useState(0);
   // A field was changed by hand, or the fields were sent.
   const isTouchedRef = useRef(false);
+  const sentenceRef = useRef<HTMLParagraphElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const openRef = useRef<HTMLButtonElement>(null);
   const problemRef = useRef<HTMLDivElement>(null);
@@ -96,8 +105,25 @@ export function SettingInPlace(props: SettingInPlaceProps) {
 
   useLayoutEffect(() => {
     if (!isOpen) return;
+    // The buttons first, so that the field wins where there is no room for both.
+    buttonsRef.current?.scrollIntoView({ block: 'nearest' });
     formRef.current?.querySelector<HTMLElement>('input, select, textarea')?.focus();
   }, [isOpen]);
+
+  useLayoutEffect(() => {
+    lastReadRef.current = props.lastRead;
+  });
+
+  // A read after a lost answer, or a later one, can show that it was saved after all. What was read
+  // before can hold the same values while the server has others.
+  useEffect(() => {
+    const lost = lostRef.current;
+    if (!lost || !isOpen || isSaving) return;
+    if (props.lastRead === lost.readBefore || !props.showsSaved(lost.values)) return;
+    lostRef.current = undefined;
+    // Outside the effect, since the fields are taken away at once.
+    queueMicrotask(closeAsSaved);
+  });
 
   // Each answer brings its sentence anew.
   useLayoutEffect(() => {
@@ -126,21 +152,23 @@ export function SettingInPlace(props: SettingInPlaceProps) {
     // Of any setting, since the status line does not tell the same words twice.
     takeBack(SAVED);
     isAnswerLostRef.current = false;
+    lostRef.current = undefined;
     isTouchedRef.current = false;
     setProblem(undefined);
     setIsOpen(true);
   }
 
   /** Takes the fields away. With `takesFocus` the focus goes back to the button that opened them. */
-  function close(takesFocus: boolean) {
+  function close(takesFocus: boolean, preventScroll = false) {
     const showsRing = document.activeElement?.matches(':focus-visible') === true;
     openingRef.current += 1;
+    lostRef.current = undefined;
     flushSync(() => {
       setIsOpen(false);
       setIsSaving(false);
       setIsStored(false);
     });
-    if (takesFocus) openRef.current?.focus({ focusVisible: showsRing });
+    if (takesFocus) openRef.current?.focus({ focusVisible: showsRing, preventScroll });
   }
 
   /** A setting opened again during the read of its last save began with the values from before. */
@@ -160,10 +188,25 @@ export function SettingInPlace(props: SettingInPlaceProps) {
     say(SAVED);
   }
 
+  function closeAsSaved() {
+    // The owner can have gone elsewhere meanwhile.
+    const { activeElement } = document;
+    const takesFocus =
+      activeElement === document.body || !!formRef.current?.contains(activeElement);
+    // A later read can close the setting long after the owner has scrolled away from it.
+    const region = formRef.current?.closest('.memories-page');
+    const isSeen = !formRef.current || !region || isInSight(formRef.current, region);
+    close(takesFocus, !isSeen);
+    // Where the fields stood, the new sentence can be above the view.
+    if (takesFocus && isSeen && sentenceRef.current) showFromStart(sentenceRef.current);
+    tellSaved();
+  }
+
   function cancel() {
     // What was sent can no longer be taken back, until the server has answered that it is saved.
     if (isSaving && !isStored) return;
     close(true);
+    if (isStored && sentenceRef.current) showFromStart(sentenceRef.current);
     if (isStored) tellSaved();
     else if (isAnswerLostRef.current) void props.readAgain();
   }
@@ -173,6 +216,7 @@ export function SettingInPlace(props: SettingInPlaceProps) {
     if (isSaving || isPressTooSoon()) return;
     const values = new FormData(event.currentTarget);
     isTouchedRef.current = true;
+    lostRef.current = undefined;
     setIsSaving(true);
     setPressNumber(pressNumber + 1);
     const opening = openingRef.current;
@@ -185,19 +229,20 @@ export function SettingInPlace(props: SettingInPlaceProps) {
       if (isLeftRef.current) return;
       // Cancel or Escape has closed the setting, and it can be open again.
       if (openingRef.current !== opening) return drawFieldsAnew();
-      // The owner can have gone elsewhere meanwhile.
-      const { activeElement } = document;
-      close(activeElement === document.body || !!formRef.current?.contains(activeElement));
-      tellSaved();
+      closeAsSaved();
       return;
     }
     if (isLeftRef.current) return;
     const { failure } = answer;
-    if (!isSurelyNotSaved(failure)) isAnswerLostRef.current = true;
+    if (!isSurelyNotSaved(failure)) {
+      isAnswerLostRef.current = true;
+      lostRef.current = { values, readBefore: lastReadRef.current };
+    }
     const isLoginEnded = failure.kind === 'login-ended';
     if (isLoginEnded) props.onLoginEnded();
-    // It can be saved, or be another one by now. Without a connection a read would fail as well.
-    else if (failure.kind !== 'no-connection') void props.readAgain();
+    // It can be saved, or be another one by now. Also without a connection: a read that starts now
+    // makes one that is still under way count for nothing, whose answer can be older than the press.
+    else void props.readAgain();
     setProblem({ sentence: sentenceOf(failure), isLoginEnded });
     setIsSaving(false);
   }
@@ -212,7 +257,7 @@ export function SettingInPlace(props: SettingInPlaceProps) {
 
   return (
     <div className="setting-in-place">
-      <p id={sentenceId} className="setting-in-place-sentence">
+      <p ref={sentenceRef} id={sentenceId} className="setting-in-place-sentence">
         {sentence}
       </p>
       {isOpen ? (
@@ -224,6 +269,7 @@ export function SettingInPlace(props: SettingInPlaceProps) {
           onSubmit={save}
           onChange={() => {
             isTouchedRef.current = true;
+            lostRef.current = undefined;
           }}
           onKeyDown={pressKey}
         >

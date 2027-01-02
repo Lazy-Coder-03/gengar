@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- When the answer to a change of the limit for all loops is lost, the page looks by itself and says `Saved.` once it sees that it was. Save and Cancel come into view as you open it (#636).
+
 ## 0.10.0 (2027-01-02)
 
 - A reply that is cut off, such as by a restart, or that fails without telling its cost now counts in the month's credit with an estimate, at least 1 cent. The chat's cost then says `about` (#582).

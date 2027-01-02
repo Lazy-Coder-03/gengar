@@ -21,6 +21,7 @@ const say = vi.fn();
 const takeBack = vi.fn();
 const reload = vi.fn();
 const turnOff = vi.fn();
+const showsSaved = vi.fn((_: FormData) => false);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -56,31 +57,39 @@ function Fields({ first, isSaving }: { first: string; isSaving: boolean }) {
   );
 }
 
-type Shown = { sentence?: string; openWord?: string; first?: string };
+type Shown = { sentence?: string; openWord?: string; first?: string; read?: object };
+
+// What the page read last, until the test shows that another read came.
+const READ = {};
 
 /** The setting, once the pause after it came is over. */
 async function show(shown: Shown = {}) {
-  const setting = ({ sentence = SENTENCE, openWord = 'Change', first = '22:00' }: Shown) => (
-    <StrictMode>
-      <SettingInPlace
-        name="Quiet hours"
-        sentence={sentence}
-        openWord={openWord}
-        beside={
-          <button type="button" onClick={turnOff}>
-            Turn off
-          </button>
-        }
-        fields={(isSaving) => <Fields first={first} isSaving={isSaving} />}
-        save={save}
-        readAgain={readAgain}
-        onLoginEnded={onLoginEnded}
-        noteForm={noteForm}
-        say={say}
-        takeBack={takeBack}
-      />
-    </StrictMode>
-  );
+  const setting = (shown: Shown) => {
+    const { sentence = SENTENCE, openWord = 'Change', first = '22:00', read = READ } = shown;
+    return (
+      <StrictMode>
+        <SettingInPlace
+          name="Quiet hours"
+          sentence={sentence}
+          openWord={openWord}
+          beside={
+            <button type="button" onClick={turnOff}>
+              Turn off
+            </button>
+          }
+          fields={(isSaving) => <Fields first={first} isSaving={isSaving} />}
+          save={save}
+          showsSaved={showsSaved}
+          lastRead={read}
+          readAgain={readAgain}
+          onLoginEnded={onLoginEnded}
+          noteForm={noteForm}
+          say={say}
+          takeBack={takeBack}
+        />
+      </StrictMode>
+    );
+  };
   const view = render(setting(shown));
   await pass(400);
   return {
@@ -308,7 +317,7 @@ test('a refusal keeps the input', async () => {
   const view = await show();
   await open();
   type('From', '07:00');
-  const sentence = 'From and To are the same. Turn quiet hours off instead.';
+  const sentence = 'From and To are the same. Choose two different times.';
   save.mockResolvedValueOnce(refusedAnswer(400, sentence));
   button('Save').focus();
 
@@ -461,7 +470,9 @@ test.each(['Cancel', 'Escape'])('%s after a save without an answer reads anew', 
   await open();
   save.mockResolvedValueOnce(noConnection);
   await press('Save');
-  expect(readAgain).not.toHaveBeenCalled();
+  // Read at the loss as well, so that what was under way before counts for nothing.
+  expect(readAgain).toHaveBeenCalledTimes(1);
+  readAgain.mockClear();
   await pass(400);
 
   if (way === 'Cancel') await press('Cancel');
@@ -571,6 +582,8 @@ test('the second of two settings is told as saved too', async () => {
       fields={() => <input aria-label={name} name={name} />}
       save={save}
       readAgain={readAgain}
+      showsSaved={showsSaved}
+      lastRead={READ}
       onLoginEnded={onLoginEnded}
       noteForm={noteForm}
       {...statusLine}
@@ -677,4 +690,59 @@ test('new values leave the focus in the field of the same name', async () => {
 
   expect(field('To')).not.toBe(before);
   expect(document.activeElement).toBe(field('To'));
+});
+
+test('opened, the buttons are brought into view before the field takes the focus', async () => {
+  const order: string[] = [];
+  vi.mocked(HTMLElement.prototype.scrollIntoView).mockImplementation(function note(this: Element) {
+    order.push(this.className);
+  });
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function note(
+    this: HTMLElement,
+  ) {
+    order.push(this.getAttribute('name') ?? '');
+  });
+  await show();
+  await press('Change');
+  focus.mockRestore();
+  expect(order.slice(-2)).toEqual(['memory-correction-buttons', 'from']);
+});
+
+test('after a save the sentence is brought into view', async () => {
+  await show();
+  await open();
+  vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+  await press('Save');
+  const shown = vi.mocked(HTMLElement.prototype.scrollIntoView).mock.contexts;
+  expect(shown).toContain(screen.getByText(SENTENCE));
+});
+
+test('a lost answer closes the setting once what was sent shows as saved', async () => {
+  save.mockResolvedValueOnce(noConnection);
+  const view = await show();
+  await open();
+  await press('Save');
+  expect(form()).not.toBeNull();
+  showsSaved.mockReturnValue(true);
+  // A later look brings it.
+  await view.draw({ sentence: 'Quiet from 22:00 to 06:00.' });
+  // Nothing was read since the answer was lost.
+  expect(form()).not.toBeNull();
+  await view.draw({ sentence: 'Quiet from 22:00 to 06:00.', read: {} });
+  expect(form()).toBeNull();
+  expect(say).toHaveBeenLastCalledWith('Saved.');
+  showsSaved.mockReturnValue(false);
+});
+
+test('fields that were changed after a lost answer are not taken away', async () => {
+  save.mockResolvedValueOnce(noConnection);
+  const view = await show();
+  await open();
+  await press('Save');
+  type('From', '23:45');
+  showsSaved.mockReturnValue(true);
+  await view.draw({ sentence: 'Quiet from 22:00 to 06:00.', read: {} });
+  expect(form()).not.toBeNull();
+  expect(say).not.toHaveBeenCalled();
+  showsSaved.mockReturnValue(false);
 });

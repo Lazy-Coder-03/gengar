@@ -12,6 +12,11 @@
   gap: var(--space-8);
 }
 
+/* Room for the ring where opening or Tab brings a field to the edge of the view. */
+.setting-in-place-form .reminder-form-field {
+  scroll-margin-block: var(--space-8);
+}
+
 /* At its full height at once. */
 .setting-in-place-form {
   margin-top: var(--space-16);
