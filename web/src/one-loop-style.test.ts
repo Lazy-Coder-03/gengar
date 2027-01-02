@@ -29,6 +29,12 @@ test('the task keeps its line breaks and is cut after six lines', () => {
   );
 });
 
+test('the task stands behind a line, so that it does not read as the words of the page', () => {
+  const task = declared('.one-loop-task > .memory-text');
+  expect(task).toContain('padding-left: var(--space-12);');
+  expect(task).toContain('border-left: 1px solid var(--color-line);');
+});
+
 test('a state that needs the owner is amber', () => {
   expect(declared('.one-loop-danger')).toContain('color: var(--color-danger);');
 });

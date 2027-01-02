@@ -1,0 +1,16 @@
+/* In the build of the reminder line, whose classes it uses too. */
+
+/* The rest of a long one is on the page of the loop. What the cut hides is not drawn either. The line
+   at its left side sets it off as a quotation, since its own lines could read as words of the app. */
+.loop-line-task {
+  display: -webkit-box;
+  padding-left: var(--space-12);
+  overflow: clip;
+  border-left: 1px solid var(--color-line);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}
+
+.loop-line-task bdi {
+  white-space: pre-wrap;
+}

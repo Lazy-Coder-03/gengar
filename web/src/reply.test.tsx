@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, StrictMode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
+import { loopStep, madeAnswer } from './loop-line-test-answers.ts';
 import { reminderStep, setAnswer } from './reminder-line-test-answers.ts';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
@@ -1120,4 +1121,38 @@ test('the links of reminders ask the page to open them', () => {
   fireEvent.click(screen.getByRole('link', { name: 'Show reminder' }));
   fireEvent.click(screen.getByRole('link', { name: 'Reminders' }));
   expect(onOpenReminders.mock.calls).toEqual([['7'], []]);
+});
+
+test('a loop has a line of its own at the place of its step, with the working line under it', () => {
+  const toolCalls = [step('3', 6), loopStep('make', madeAnswer, { id: '4', textPosition: 6 })];
+  const line = [
+    'Loop made: Free disk space',
+    'Every 3 hours',
+    'First run Fri 1\u00a0Jan 2027, 10:20',
+    'Haiku, at most $5.00 a month, last day Sun 31\u00a0Jan 2027',
+    'Task: Look how full the disk is.',
+    'Show loop',
+  ].join('');
+  const { rerender } = render(replyWithMemories(running('First.', toolCalls), {}));
+  expect(shownParts()).toEqual(['First.', 'A command failed', line, 'Working']);
+  rerender(replyWithMemories(reply('First.Then.', { toolCalls }), {}));
+  expect(shownParts()).toEqual(['First.', 'A command failed', line, 'Then.']);
+});
+
+test('the links of loops ask the page to open them', () => {
+  const made = loopStep('make', madeAnswer, { id: '4', textPosition: 6 });
+  const cutOff = loopStep('delete', {}, { id: '5', status: 'interrupted', result: null });
+  const message = reply('First.', { toolCalls: [made, cutOff] });
+  const onOpenLoops = vi.fn<(loopId?: string) => void>();
+  render(
+    <Reply
+      message={message}
+      chat={chatWith([message])}
+      onOpenLoops={onOpenLoops}
+      onNewChat={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole('link', { name: 'Show loop' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Loops' }));
+  expect(onOpenLoops.mock.calls).toEqual([['7'], []]);
 });
