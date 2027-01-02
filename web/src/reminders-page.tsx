@@ -20,7 +20,7 @@ import {
   type RowPress,
   useRowPresses,
 } from './reminder-row-presses.ts';
-import { useArrival } from './reminders-page-arrival.ts';
+import { useArrival, useTopOfList } from './reminders-page-arrival.ts';
 import { type OpenForm, useForms, useUnseenResult } from './reminders-page-forms.ts';
 import { useHoldWhileWaiting } from './reminders-page-hold.ts';
 import {
@@ -110,6 +110,8 @@ export function RemindersPage(props: RemindersPageProps) {
   // Until the first press in the list, the row of the address is marked.
   const [pressedAt, setPressedAt] = useState<RemindersPlace>();
   const markedId = pressedAt === place ? undefined : reminderId;
+  // First, since an address with a reminder leads to its row.
+  useTopOfList(regionRef, place, isInSight && !isFormOpen);
   useArrival({ regionRef, place, markedId, list, isAnswered: isListNew || failedAt === place });
   useHoldWhileWaiting(regionRef, Object.values(presses).filter(isSaving));
 
