@@ -22,6 +22,23 @@ const CREDIT = { sizeUsd: 200, cycleDay: 1 };
 const DAY = 24 * 60 * 60_000;
 const WORDS = 'Disk C is nearly full';
 
+/** The quiet hours of these tests last all day, so the schedule tells nothing and sends nowhere. */
+const SILENT: Parameters<typeof createLoopSchedule>[0]['telling'] = {
+  devices: {
+    settings: async () => ({
+      publicKey: '',
+      hideWords: false,
+      devicesOn: 0,
+      quietHours: { from: '00:00', to: '24:00' },
+    }),
+    listOn: async () => [],
+    stop: async () => {},
+  },
+  sender: { send: () => Promise.reject(new Error('Nothing is sent in this test')) },
+  views: { one: () => Promise.reject(new Error('Nothing is told in this test')) },
+  publicAddress: 'https://gengar.example.com',
+};
+
 /** What the test opened, closed in the opposite order. */
 const closings: (() => Promise<void>)[] = [];
 
@@ -86,7 +103,15 @@ async function startServer(databaseUrl: string) {
     },
   });
   const startReply = replies.start;
-  const schedule = createLoopSchedule({ pool, loopRuns, replies, startReply, sessionFiles, now });
+  const schedule = createLoopSchedule({
+    pool,
+    loopRuns,
+    replies,
+    startReply,
+    sessionFiles,
+    now,
+    telling: SILENT,
+  });
   closings.push(async () => {
     await app.close();
     await schedule.stop();

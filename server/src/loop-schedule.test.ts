@@ -182,6 +182,23 @@ function createServerOn(database: Pool, finishReply?: Store['finishReply']) {
   return { store: storeOfServer, money: moneyOfServer, loopRuns: runs, replies: repliesOfServer };
 }
 
+/** The quiet hours of these tests last all day, so the schedule tells nothing and sends nowhere. */
+const SILENT: ScheduleParts['telling'] = {
+  devices: {
+    settings: async () => ({
+      publicKey: '',
+      hideWords: false,
+      devicesOn: 0,
+      quietHours: { from: '00:00', to: '24:00' },
+    }),
+    listOn: async () => [],
+    stop: async () => {},
+  },
+  sender: { send: () => Promise.reject(new Error('Nothing is sent in this test')) },
+  views: { one: () => Promise.reject(new Error('Nothing is told in this test')) },
+  publicAddress: 'https://gengar.example.com',
+};
+
 type ScheduleParts = Parameters<typeof createLoopSchedule>[0];
 
 function createSchedule(changes: Partial<ScheduleParts> = {}) {
@@ -192,6 +209,7 @@ function createSchedule(changes: Partial<ScheduleParts> = {}) {
     startReply: replies.start,
     sessionFiles: createSessionFiles({ store, configDirectory: folder }),
     now: () => clock,
+    telling: SILENT,
     ...changes,
   });
 }
@@ -814,6 +832,7 @@ function scheduleOnFake(fakePool: Pool) {
     startReply: noAct,
     sessionFiles: { removeLeft: noAct },
     now: () => clock,
+    telling: SILENT,
   });
 }
 

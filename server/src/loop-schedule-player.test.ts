@@ -40,6 +40,23 @@ const LONGEST_REPLY = 10 * MINUTE;
 const RESULTS = 'said, nothing, no_result, denied, stopped, limit, failed, server_stopped, closed';
 const WANTED = `${RESULTS}, started interval, started times, started self, missed more than once, passed over for money, removed, ended by its last day, paused after failures, pause, resume, change, delete, set again, allow, deny, stop, restart, crash, start cut off, allow cut off, stop cut off, delete cut off, removal cut off, lost end, lost start, clock set back`;
 
+/** The quiet hours of these tests last all day, so the schedule tells nothing and sends nowhere. */
+const SILENT: Parameters<typeof createLoopSchedule>[0]['telling'] = {
+  devices: {
+    settings: async () => ({
+      publicKey: '',
+      hideWords: false,
+      devicesOn: 0,
+      quietHours: { from: '00:00', to: '24:00' },
+    }),
+    listOn: async () => [],
+    stop: async () => {},
+  },
+  sender: { send: () => Promise.reject(new Error('Nothing is sent in this test')) },
+  views: { one: () => Promise.reject(new Error('Nothing is told in this test')) },
+  publicAddress: 'https://gengar.example.com',
+};
+
 type TurnKind = 'says' | 'nothing' | 'no result' | 'fails' | 'asks' | 'is cut' | 'holds';
 type Turn = { kind: TurnKind; share: number; nextInMinutes: number };
 /** Where the server breaks off. */
@@ -267,6 +284,7 @@ async function playSixtyDays(draw: () => number, counts: Map<string, number>): P
         startReply,
         sessionFiles: { removeLeft: async () => {} },
         now: clock,
+        telling: SILENT,
       });
     return { loopRuns, replies, approve, openSchedule, schedule: openSchedule() };
   }
