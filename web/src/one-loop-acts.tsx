@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import type { Loop, LoopsApi } from './loops-types.ts';
+import { EditButton, EditFailure, type LoopEdit } from './one-loop-edit.tsx';
 import type { StatusLineWords } from './one-memory.tsx';
 import { useTakesLong } from './remembered-line.tsx';
 import { withCodes } from './shown-characters.ts';
@@ -133,18 +134,25 @@ export function useLoopActs(props: LoopActsProps): LoopActs {
   return { pending, isSlow, failure, isStopping, send: (act) => void send(act) };
 }
 
-/** Under the task: Pause or Resume, and apart from it Delete. */
-export function PauseAndDelete({ loop, acts }: { loop: Loop; acts: LoopActs }) {
+type ActsUnderTaskProps = { loop: Loop; acts: LoopActs; edit: LoopEdit };
+
+/** Under the task: Edit or Set again beside Pause or Resume, and apart from them Delete. */
+export function ActsUnderTask({ loop, acts, edit }: ActsUnderTaskProps) {
   const offered = actsOf(loop);
   const pauseOrResume = offered.find((act) => act === 'pause' || act === 'resume');
   return (
     <>
-      {pauseOrResume && (
-        <div className="one-loop-buttons">
-          {/* Resume takes the place of Pause and keeps its focus. */}
-          <ActButton key="pause" act={pauseOrResume} acts={acts} />
-        </div>
-      )}
+      <div className="one-loop-buttons">
+        <EditButton
+          loop={loop}
+          edit={edit}
+          isHeld={acts.pending !== undefined}
+          isHeldLong={acts.isSlow}
+        />
+        {/* Resume takes the place of Pause and keeps its focus. */}
+        {pauseOrResume && <ActButton key="pause" act={pauseOrResume} acts={acts} />}
+      </div>
+      <EditFailure loop={loop} edit={edit} />
       <Failure acts={acts} of={['pause', 'resume']} />
       {offered.includes('delete') && (
         <div className="one-memory-delete">

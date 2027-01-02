@@ -324,7 +324,15 @@ test('skip link and focus', async ({ page }) => {
   await expect(region(page)).toBeFocused();
   await expect(page.locator('main :focus-visible')).toHaveCount(0);
 
-  const buttons = ['All loops', 'Show command', 'Read it', 'Show all of it', 'Resume', 'Delete'];
+  const buttons = [
+    'All loops',
+    'Show command',
+    'Read it',
+    'Show all of it',
+    'Edit',
+    'Resume',
+    'Delete',
+  ];
   for (const name of buttons) {
     await page.keyboard.press('Tab');
     await expect(region(page).getByRole('button', { name })).toBeFocused();
