@@ -425,18 +425,24 @@ test('a save whose answer is lost closes with Saved. once the read brings what w
   expect(document.activeElement).toBe(button('Change'));
 });
 
-test('a save whose answer is lost stays open where the read brings other hours', async () => {
-  serverSays({ from: '22:00', to: '07:00' });
-  await open();
-  await press(button('Change'));
-  fireEvent.change(field('From'), { target: { value: '23:30' } });
-  api.setQuietHours.mockResolvedValueOnce(badGateway);
-  await press(button('Save'));
-  expect(screen.getByRole('alert').textContent).toBe(
-    'Whether it was saved is not known. Press Save again.',
-  );
-  expect(field('From').value).toBe('23:30');
-});
+test.each([
+  ['From', '23:30'],
+  ['To', '06:15'],
+] as const)(
+  'a lost save of another %s stays open where the read brings the old hours',
+  async (name, time) => {
+    serverSays({ from: '22:00', to: '07:00' });
+    await open();
+    await press(button('Change'));
+    fireEvent.change(field(name), { target: { value: time } });
+    api.setQuietHours.mockResolvedValueOnce(badGateway);
+    await press(button('Save'));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Whether it was saved is not known. Press Save again.',
+    );
+    expect(field(name).value).toBe(time);
+  },
+);
 
 test('the open setting says in whose time the hours hold', async () => {
   serverSays(null);

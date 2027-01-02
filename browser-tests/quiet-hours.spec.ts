@@ -15,6 +15,10 @@ type QuietHours = { from: string; to: string } | null;
 
 /** Answers for the server, which keeps the quiet hours it is told, and refuses equal times. */
 async function answer(page: Page, quietHours: QuietHours, { isRead = true } = {}) {
+  // A browser of a server blocks notifications, and the part then says that instead.
+  await page.addInitScript(() => {
+    Object.defineProperty(Notification, 'permission', { get: () => 'default' });
+  });
   const settings = { publicKey: 'BA', hideWords: false, devicesOn: 2, quietHours };
   const sent: unknown[] = [];
   await page.route('**/api/reminders', (route) =>
