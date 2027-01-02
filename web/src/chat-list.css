@@ -289,6 +289,7 @@
   background: transparent;
   color: var(--color-text);
   font: var(--font-body);
+  line-height: 1.25; /* under large text a name takes two lines, and the chats need the room */
   text-align: left;
   cursor: pointer;
   transition: background-color var(--motion-instant);
@@ -321,6 +322,7 @@
   align-items: center;
   min-height: 44px;
   padding: 0 var(--space-12);
+  line-height: 1.25;
   visibility: hidden;
   content: "Run the first meeting again";
 }
