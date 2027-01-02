@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, StrictMode } from 'react';
 import { expect, test, vi } from 'vitest';
+import { createPushApiFake } from './push-api-fake.ts';
+import type { Push } from './push-device-state.ts';
 import { bulbs, createRemindersApiFake, electrician, remindersList } from './reminders-api-fake.ts';
 import { RemindersPage } from './reminders-page.tsx';
 
@@ -26,6 +28,8 @@ function page(props: Partial<ComponentProps<typeof RemindersPage>> = {}) {
         say={() => {}}
         takeBack={() => {}}
         noteForm={() => {}}
+        noteSetting={() => {}}
+        hasLoginEnded={false}
         formStep={{ add: () => {}, leave: () => {} }}
         {...props}
       />
@@ -150,4 +154,44 @@ test('a file dropped on the page is not opened by the browser', () => {
   Object.assign(drop, { dataTransfer: { types: ['Files'], items: [] } });
   fireEvent(region(), drop);
   expect(drop.defaultPrevented).toBe(true);
+});
+
+/** A device that is off, with quiet hours that are off too. */
+function pushWithNoQuietHours(): Push {
+  const api = createPushApiFake(0);
+  return {
+    device: 'off',
+    settings: { publicKey: 'BAEC', hideWords: false, devicesOn: 0, quietHours: null },
+    isOffUnasked: false,
+    canBeCounted: false,
+    leaveOff: () => {},
+    turnOn: async () => undefined,
+    turnOff: async () => undefined,
+    turnOffOthers: async () => undefined,
+    setHideWords: async () => undefined,
+    turnOffQuietHours: async () => undefined,
+    saveQuietHours: api.setQuietHours,
+    readSettings: async () => {},
+    loginEnded: () => {},
+  };
+}
+
+test('an open setting of the quiet hours stays, and stays noted, under a form', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const noteForm = vi.fn();
+  render(page({ list: one, push: pushWithNoQuietHours(), noteSetting: noteForm }));
+  const count = () => noteForm.mock.calls.reduce((sum, [isOpen]) => sum + (isOpen ? 1 : -1), 0);
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  fireEvent.click(screen.getByRole('button', { name: 'Set quiet hours' }));
+  expect(count()).toBe(1);
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '23:15' } });
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  fireEvent.click(screen.getByRole('button', { name: 'New reminder' }));
+  expect(count()).toBe(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByLabelText<HTMLInputElement>('From').value).toBe('23:15');
+  expect(count()).toBe(1);
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });

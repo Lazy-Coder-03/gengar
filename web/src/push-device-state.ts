@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RemindersPlace } from './chat-address.ts';
 import { useReadAtEachLook } from './loaded-chats.ts';
-import type { PushApi, PushSettings } from './push-api.ts';
+import type { PushApi, PushSettings, QuietHours } from './push-api.ts';
 import {
   type DeviceState,
   deviceState,
   keepPushDevice,
-  NOT_SAVED,
+  notSavedFor,
   turnOffPush,
   turnOffPushOfAll,
   turnOffPushOfOthers,
   turnOnPush,
 } from './push-device.ts';
 import { useDeviceMark } from './push-device-mark.ts';
+import { isSurelyNotSaved } from './reminder-row-presses.ts';
 import type { Answer } from './types.ts';
 
 type PushKnown = {
@@ -20,7 +21,9 @@ type PushKnown = {
   settings?: PushSettings; // stay when a later read fails
 };
 
-export type PushPress = 'device' | 'others' | 'hide-words';
+const TURN_OFF_NOT_KNOWN = 'Whether it was saved is not known. Press Turn off again.';
+
+export type PushPress = 'device' | 'others' | 'hide-words' | 'quiet-hours';
 
 /** What came of a press. */
 type Outcome = { device?: DeviceState; problem?: string };
@@ -37,6 +40,12 @@ export type Push = PushKnown & {
   turnOff(): Promise<Outcome | undefined>;
   turnOffOthers(): Promise<Outcome | undefined>;
   setHideWords(hideWords: boolean): Promise<Outcome | undefined>;
+  turnOffQuietHours(): Promise<Outcome | undefined>;
+  /** For the form of the quiet hours, which shows itself what came of it. */
+  saveQuietHours(quietHours: QuietHours): Promise<Answer<undefined>>;
+  readSettings(): Promise<void>;
+  /** A request about the notifications was refused for the login. */
+  loginEnded(): void;
 };
 
 /**
@@ -181,9 +190,40 @@ export function usePush(
     setHideWords: (hideWords) =>
       press(
         'hide-words',
-        async () => ((await api.setHideWords(hideWords)).ok ? {} : { problem: NOT_SAVED }),
+        async () => {
+          const answer = await api.setHideWords(hideWords);
+          return answer.ok ? {} : { problem: notSavedFor(answer.failure) };
+        },
         (before) => withSettings(before, { hideWords }),
       ),
+    turnOffQuietHours: () =>
+      press(
+        'quiet-hours',
+        async () => {
+          const answer = await api.setQuietHours(null);
+          if (answer.ok) return {};
+          const { failure } = answer;
+          return {
+            problem: isSurelyNotSaved(failure) ? notSavedFor(failure) : TURN_OFF_NOT_KNOWN,
+          };
+        },
+        (before) => withSettings(before, { quietHours: null }),
+      ),
+    saveQuietHours: (quietHours) =>
+      // After a look that is under way, which would bring back what stood before.
+      inTurn(async () => {
+        const answer = await api.setQuietHours(quietHours);
+        // Also where the read that follows fails.
+        if (answer.ok) setKnown((before) => withSettings(before, { quietHours }));
+        return answer;
+      }),
+    readSettings: () =>
+      inTurn(async () => {
+        const answer = await api.readPush();
+        if (answer.ok) learn({ settings: answer.value });
+        else if (answer.failure.kind === 'login-ended') loginEndedRef.current();
+      }),
+    loginEnded: () => loginEndedRef.current(),
   };
 }
 

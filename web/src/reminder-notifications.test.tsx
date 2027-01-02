@@ -17,6 +17,7 @@ const NO_DEVICE = 'No device gets notifications. Reminders show only here.';
 const OFF_HERE = 'Notifications were turned off on this device.';
 const STOPPED = refusedDevice('Not turned on: this device was turned off.');
 const NOT_SAVED = 'Not saved. Try again.';
+const NOT_SAVED_LOGIN = 'Not saved. Your login has ended.';
 const NOT_REACHED =
   'This browser did not reach its push service. Try again, or use another browser.';
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)';
@@ -65,6 +66,8 @@ function App({ place }: { place: RemindersPlace | undefined }) {
       say={say}
       takeBack={takeBack}
       noteForm={() => {}}
+      noteSetting={() => {}}
+      hasLoginEnded={false}
       formStep={{ add: () => {}, leave: () => {} }}
     />
   );
@@ -110,7 +113,9 @@ async function press(control: HTMLElement) {
 }
 
 function checkbox() {
-  return screen.getByRole<HTMLInputElement>('checkbox', { name: 'Hide the words of a reminder' });
+  return screen.getByRole<HTMLInputElement>('checkbox', {
+    name: 'Hide the words in notifications',
+  });
 }
 
 /** A device that was turned on at an earlier visit, and this many in all. */
@@ -123,7 +128,13 @@ function deviceIsOn(devicesOn = 1) {
 
 /** The server with what it says from now on. */
 function serverSays(changes: { devicesOn?: number; hideWords?: boolean }) {
-  const value = { publicKey: PUBLIC_KEY, hideWords: false, devicesOn: 1, ...changes };
+  const value = {
+    publicKey: PUBLIC_KEY,
+    hideWords: false,
+    devicesOn: 1,
+    quietHours: null,
+    ...changes,
+  };
   api.readPush.mockResolvedValue({ ok: true, value });
 }
 
@@ -162,7 +173,8 @@ test.each<[string, () => void, string, string | undefined]>([
   expect(screen.getByText(sentence)).toBeDefined();
   const part = document.querySelector<HTMLElement>('.reminder-notifications') as HTMLElement;
   const names = within(part).queryAllByRole('button');
-  expect(names.map((one) => one.textContent)).toEqual(act ? [act] : []);
+  // The quiet hours are for all devices too.
+  expect(names.map((one) => one.textContent)).toEqual([...(act ? [act] : []), 'Set quiet hours']);
   // At the foot, and the choice is for all devices, whatever this one can.
   const row = screen.getByText('Call the electrician');
   expect(row.compareDocumentPosition(heading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -549,7 +561,7 @@ test('a press keeps what the look before it learned', async () => {
   api.readPush.mockReturnValueOnce(promise).mockReturnValueOnce(promise);
   await open();
   await press(button('Turn on notifications'));
-  const value = { publicKey: PUBLIC_KEY, hideWords: true, devicesOn: 1 };
+  const value = { publicKey: PUBLIC_KEY, hideWords: true, devicesOn: 1, quietHours: null };
   // Turning on needs the key, and the read after it fails.
   api.readPush.mockResolvedValueOnce({ ok: true, value }).mockResolvedValue(noConnection);
   resolve({ ok: true, value });
@@ -613,7 +625,7 @@ test('what a press did shows also where the settings cannot be read after it', a
   api = createPushApiFake(0);
   installPushBrowser();
   await open();
-  const settings = { publicKey: PUBLIC_KEY, hideWords: false, devicesOn: 0 };
+  const settings = { publicKey: PUBLIC_KEY, hideWords: false, devicesOn: 0, quietHours: null };
   api.readPush.mockResolvedValue(noConnection);
   // Turning on needs the key.
   api.readPush.mockResolvedValueOnce({ ok: true, value: settings });
@@ -655,6 +667,7 @@ test('an owner who went on keeps the focus and the place of the page', async () 
   // Scrolled out of sight meanwhile.
   const far = { top: 2000, bottom: 2044 } as DOMRect;
   vi.spyOn(button('Saving'), 'getBoundingClientRect').mockReturnValue(far);
+  fireEvent.scroll(screen.getByRole('group', { name: 'Reminders' }));
   vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
   await failLater(noConnection);
   expect(screen.getByRole('alert')).toBeDefined();
@@ -1063,4 +1076,20 @@ test('while this device is on, no line says that none is, whatever the count was
   await open();
   expect(screen.getByText(ON)).toBeDefined();
   expect(screen.queryByText(NO_DEVICE)).toBeNull();
+});
+
+test.each<[string, () => void, () => HTMLElement]>([
+  ['Turn off', () => api.turnOffDevice.mockResolvedValue(loginEnded), () => button('Turn off')],
+  [
+    'Turn off on the others',
+    () => api.turnOffOthers.mockResolvedValue(loginEnded),
+    () => button('Turn off on the others'),
+  ],
+  ['Hide the words', () => api.setHideWords.mockResolvedValue(loginEnded), checkbox],
+])('%s refused for an ended login does not ask to try again', async (_, refuse, control) => {
+  deviceIsOn(2);
+  await open();
+  refuse();
+  await press(control());
+  expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED_LOGIN);
 });

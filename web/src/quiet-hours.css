@@ -1,0 +1,6 @@
+/* With the other buttons of the part while one of its presses waits. */
+.quiet-hours[data-still] .setting-in-place-buttons > .quiet-button:not(.reminder-row-act) {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+}
