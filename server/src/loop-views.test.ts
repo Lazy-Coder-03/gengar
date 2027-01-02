@@ -190,6 +190,27 @@ databaseTest('a paused loop whose command waits says both', async () => {
   });
 });
 
+databaseTest('a paused loop whose run goes on says both', async () => {
+  const loopId = await addLoop('Free disk space', paused('owner'));
+  await addRun(loopId, { state: 'running' });
+  const stateLine = 'Running since Fri 1 Jan 2027, 09:00';
+  expect(await one(loopId)).toMatchObject({
+    state: 'running',
+    stateLine,
+    pausedLine: 'Paused by you',
+  });
+});
+
+databaseTest('a first run that waits or goes on leaves no last result', async () => {
+  const loopId = await addLoop('Free disk space');
+  const { runId } = await addRun(loopId, { state: 'waiting' });
+  expect((await one(loopId)).lastLine).toBeNull();
+  await pool.query("update loop_runs set state = 'running' where id = $1", [runId]);
+  expect((await one(loopId)).lastLine).toBeNull();
+  await pool.query('delete from loop_runs');
+  expect((await one(loopId)).lastLine).toBe('No run yet');
+});
+
 databaseTest('the first state that holds', async () => {
   const loopId = await addLoop('Free disk space', { deleted_at: daysAgo(1) });
   const { runId } = await addRun(loopId, { state: 'waiting' });
@@ -202,7 +223,7 @@ databaseTest('the first state that holds', async () => {
     expect(await one(loopId)).toMatchObject({ state, stateLine });
 
   // Each step takes away the state that held, and the next one in the order shows.
-  await expectShown('deleted', 'Gone with its runs on Thu 7 Jan 2027, 10:20');
+  await expectShown('deleted', 'Deleted. Gone with its runs on Thu 7 Jan 2027, 10:20');
   await pool.query('update loops set deleted_at = null');
   await expectShown('ended', 'Ended, its last day was Sun 31 Jan 2027');
   await pool.query('update loops set ended_at = null');
@@ -223,6 +244,28 @@ databaseTest('the first state that holds', async () => {
   await pool.query('update loops set next_run_at = $1', [NOON]);
   await expectShown('coming_up', 'Next run Fri 1 Jan 2027, 12:00');
 });
+
+databaseTest(
+  'a loop starts in a moment for a minute after it is due, unless something holds it up',
+  async () => {
+    const loopId = await addLoop('Free disk space');
+    const dueSince = async (milliseconds: number) => {
+      const nextRunAt = new Date(NOW.getTime() - milliseconds);
+      await pool.query('update loops set next_run_at = $2 where id = $1', [loopId, nextRunAt]);
+      const { state, stateLine } = await one(loopId);
+      return `${state}: ${stateLine}`;
+    };
+    expect(await dueSince(-1)).toBe('coming_up: Next run Fri 1 Jan 2027, 10:20');
+    expect(await dueSince(0)).toBe('due: Starts in a moment');
+    expect(await dueSince(59_999)).toBe('due: Starts in a moment');
+    expect(await dueSince(60_000)).toBe('due: Due since Fri 1 Jan 2027, 10:19');
+
+    await addRun(await addLoop('Other'), { state: 'running' });
+    expect(await dueSince(0)).toBe(
+      'due: Due since Fri 1 Jan 2027, 10:20. It starts once what is under way has ended.',
+    );
+  },
+);
 
 databaseTest('the widest limit is the one that is named', async () => {
   const loopId = await addLoop('Free disk space', { last_day: '2027-02-28' });
@@ -324,6 +367,7 @@ databaseTest('the month of the limits and the cost of a loop', async () => {
     limitUsd: 50,
     line: '$2.80 of $50.00 used this month. The next month starts on Mon 1 Feb 2027.',
   });
+  expect((await one(loopId)).monthUsedUsd).toBeCloseTo(2.3);
   expect(zoneLine).toBe('Times are Kolkata time.');
 
   for (const column of ['ended_at', 'deleted_at']) {
@@ -354,6 +398,7 @@ databaseTest('the facts of one loop, and what it said last', async () => {
     when: { kind: 'interval', minutes: 180 },
     model: 'haiku',
     monthLimitUsd: 5,
+    monthUsedUsd: 0,
     lastDay: '2027-01-31',
     version: 3,
     madeBesideOtherText: true,

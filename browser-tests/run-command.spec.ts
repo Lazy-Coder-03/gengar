@@ -102,6 +102,7 @@ function loopOf({ run }: Server) {
     when: { kind: 'interval', minutes: 180 },
     model: 'haiku',
     monthLimitUsd: 5,
+    monthUsedUsd: 0.42,
     lastDay: '2027-01-31',
     part: isWaiting ? 'for_you' : 'coming_up',
     state: isWaiting ? 'waiting' : 'coming_up',

@@ -465,7 +465,7 @@ test('the card is named by its heading and its place', () => {
 });
 
 const CONSEQUENCE =
-  'It runs now, and from then on without asking, in every chat that has read no code. This covers exactly this text. If it starts a script, the script also runs after it was changed.';
+  'It runs now, and from then on without asking, in every chat and every run of a loop that has read no code. This covers exactly this text. If it starts a script, the script also runs after it was changed.';
 const WAY_BACK =
   'To be asked again, remove it under “Always allowed commands”, below the chat list.';
 
@@ -821,6 +821,17 @@ test('the card of a loop says who asks, and that its run has read code', () => {
   expect(group().textContent).toContain(
     'It waits because this chat has read code from a repository. Every command here asks first until the chat is cleared.',
   );
+});
+
+test("a run's card names no chat", () => {
+  const reasons = ['code_was_read', 'delete', 'send', 'asked_by_agent'];
+  for (const waitsBecause of reasons) {
+    const { unmount } = render(cardInRun({ waitsBecause, canAlwaysAllow: false }));
+    wait(800);
+    expect(rowSentence()).toBe('It cannot be always allowed in a run that has read code.');
+    expect(cardOfLoop().textContent).not.toContain('chat');
+    unmount();
+  }
 });
 
 test.each<[string, NonNullable<Command['loopClosed']>, string]>([

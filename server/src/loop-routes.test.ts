@@ -272,7 +272,7 @@ databaseTest('delete and set again', async () => {
   const goneOn = timeInWords(new Date(NOW.getTime() + 7 * DAY), 'Asia/Kolkata');
   expect(deleted).toMatchObject({
     status: 200,
-    body: { loop: { state: 'deleted', stateLine: `Gone with its runs on ${goneOn}` } },
+    body: { loop: { state: 'deleted', stateLine: `Deleted. Gone with its runs on ${goneOn}` } },
   });
   const wish = { ...diskSpace, name: 'Disks', lastDay: dayIn(10) };
   const back = await ask('POST', `/${id}/set-again`, wish);
@@ -745,6 +745,7 @@ const LOOP_FIELDS: Record<keyof Page.Loop, true> = {
   when: true,
   model: true,
   monthLimitUsd: true,
+  monthUsedUsd: true,
   lastDay: true,
   version: true,
   madeBesideOtherText: true,

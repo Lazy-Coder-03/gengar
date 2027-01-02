@@ -72,12 +72,17 @@ test.each<[string, string, ShownState]>([
   [
     'due, and held up',
     'Due since Fri 1 Jan 2027, 10:00. It starts once what is under way has ended.',
-    { state: 'due', since: kolkata('2027-01-01T10:00'), isHeldUp: true },
+    { state: 'due', since: kolkata('2027-01-01T10:00'), isHeldUp: true, startsSoon: false },
   ],
   [
     'due, and nothing in its way',
     'Due since Fri 1 Jan 2027, 10:00',
-    { state: 'due', since: kolkata('2027-01-01T10:00'), isHeldUp: false },
+    { state: 'due', since: kolkata('2027-01-01T10:00'), isHeldUp: false, startsSoon: false },
+  ],
+  [
+    'due since a moment',
+    'Starts in a moment',
+    { state: 'due', since: kolkata('2027-01-01T10:00'), isHeldUp: false, startsSoon: true },
   ],
   [
     'running',
@@ -129,7 +134,7 @@ test.each<[string, string, ShownState]>([
   ['ended', 'Ended, its last day was Sun 31 Jan 2027', { state: 'ended', lastDay: '2027-01-31' }],
   [
     'deleted',
-    'Gone with its runs on Fri 8 Jan 2027, 10:20',
+    'Deleted. Gone with its runs on Fri 8 Jan 2027, 10:20',
     { state: 'deleted', goneAt: kolkata('2027-01-08T10:20') },
   ],
 ])('the state line: %s', (_name, words, shown) => {

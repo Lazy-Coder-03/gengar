@@ -133,7 +133,7 @@ function isLoopRow(row: Unchecked<LoopRow>): boolean {
     PAUSE_REASONS.includes(row.pauseReason) &&
     isString(row.stateLine) &&
     isStringOrNull(row.pausedLine) &&
-    isString(row.lastLine) &&
+    isStringOrNull(row.lastLine) &&
     isString(row.costLine) &&
     isStringOrNull(row.waitingRunId) &&
     isStringOrNull(row.runningRunId) &&
@@ -149,6 +149,7 @@ function isLoop(loop: Unchecked<Loop>): boolean {
     isWhen(loop.when as Unchecked<Extract<LoopWhen, { kind: 'times' }>>) &&
     (MODELS as unknown[]).includes(loop.model) &&
     Number.isInteger(loop.monthLimitUsd) &&
+    Number.isFinite(loop.monthUsedUsd) &&
     isString(loop.lastDay) &&
     Number.isInteger(loop.version) &&
     isBoolean(loop.madeBesideOtherText) &&

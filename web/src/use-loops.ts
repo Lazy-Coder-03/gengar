@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LoopsPlace } from './chat-address.ts';
 import { useReadAtEachLook } from './loaded-chats.ts';
-import type { LoopsApi, LoopsList } from './loops-types.ts';
-
-const MILLISECONDS_BETWEEN_READS = 60_000;
-const MILLISECONDS_BETWEEN_READS_WHILE_ONE_RUNS = 5_000;
+import type { LoopRow, LoopsApi, LoopsList } from './loops-types.ts';
+import { useWaitBetweenReads } from './use-loops-wait.ts';
 
 export type LoopsRead = {
   list?: LoopsList; // stays when a later read fails
@@ -13,8 +11,8 @@ export type LoopsRead = {
 
 /**
  * All loops, read as the app starts, at each look at it, at each step to an address of theirs, and
- * once a minute while it is in front, or more often while a loop in sight runs. `place` is a new
- * object at each such step.
+ * once a minute while it is in front, or more often while a loop in sight runs or is about to. `place`
+ * is a new object at each such step.
  */
 export function useLoops(api: LoopsApi, place: LoopsPlace | undefined, onLoginEnded: () => void) {
   const [loops, setLoops] = useState<LoopsRead>({});
@@ -65,18 +63,15 @@ export function useLoops(api: LoopsApi, place: LoopsPlace | undefined, onLoginEn
     if (hasArrived) void read();
   }, [place, read]);
 
-  const isOneRunningInSight = isRunningInSight(loops.list, place);
+  const wait = useWaitBetweenReads(loopsInSight(loops.list, place));
   useEffect(() => {
-    const wait = isOneRunningInSight
-      ? MILLISECONDS_BETWEEN_READS_WHILE_ONE_RUNS
-      : MILLISECONDS_BETWEEN_READS;
     const timer = setInterval(() => {
       if (document.visibilityState !== 'visible' || readsUnderWay.current > 0) return;
       // The owner has asked for nothing, so an ended login waits for the next look.
       void readAndTell();
     }, wait);
     return () => clearInterval(timer);
-  }, [isOneRunningInSight, readAndTell]);
+  }, [wait, readAndTell]);
 
   /** The notice goes while a try is under way, so that a second failure is told anew. */
   function retry() {
@@ -88,9 +83,7 @@ export function useLoops(api: LoopsApi, place: LoopsPlace | undefined, onLoginEn
 }
 
 /** The list shows every loop. The page of one loop and of its run show that one alone. */
-function isRunningInSight(list: LoopsList | undefined, place: LoopsPlace | undefined): boolean {
-  if (list === undefined || place === undefined) return false;
-  return list.loops.some(
-    (loop) => loop.state === 'running' && (place.loopId ?? loop.id) === loop.id,
-  );
+function loopsInSight(list: LoopsList | undefined, place: LoopsPlace | undefined): LoopRow[] {
+  if (list === undefined || place === undefined) return [];
+  return list.loops.filter(({ id }) => (place.loopId ?? id) === id);
 }

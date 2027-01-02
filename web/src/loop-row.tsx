@@ -16,7 +16,12 @@ export function LoopRow({ loop, onOpen }: LoopRowProps) {
   const costId = `loop-row-${id}-cost`;
   // A command that waits needs an answer, and three failed runs in a row stopped the loop.
   const isDanger = state === 'waiting' || (state === 'paused' && pauseReason === 'failures');
-  const describedBy = [stateId, pausedLine === null ? '' : pausedId, lastId, costId];
+  const describedBy = [
+    stateId,
+    pausedLine !== null && pausedId,
+    lastLine !== null && lastId,
+    costId,
+  ];
 
   function open(event: MouseEvent) {
     // These ask the browser itself for a new tab or window.
@@ -46,9 +51,15 @@ export function LoopRow({ loop, onOpen }: LoopRowProps) {
         </span>
       )}
       {/* Of a run that said something, these are the agent's words. */}
-      <span id={lastId} className="loop-row-last" data-unread={loop.isLastLineUnread || undefined}>
-        <MemoryText text={lastLine} />
-      </span>
+      {lastLine !== null && (
+        <span
+          id={lastId}
+          className="loop-row-last"
+          data-unread={loop.isLastLineUnread || undefined}
+        >
+          <MemoryText text={lastLine} />
+        </span>
+      )}
       <span id={costId} className="loop-row-cost">
         {costLine}
       </span>

@@ -1001,6 +1001,17 @@ test('a notice higher than the view shows its start', async ({ page }) => {
   expect(top).toBeGreaterThanOrEqual(await topOf(messageList(page)));
 });
 
+test('always allow, its sentence', async ({ page }) => {
+  await openChatWithCommand(page, { explanation: EXPLANATION });
+  await page.goto(CHAT);
+  await stepOpener(page).click();
+  const sentence =
+    'It runs now, and from then on without asking, in every chat and every run of a loop that has read no code.';
+  await expect(openedStep(page)).toContainText(sentence);
+  await expect(openedStep(page)).toBeInViewport({ ratio: 1 });
+  expect(await openedStep(page).evaluate((one) => one.scrollWidth - one.clientWidth)).toBe(0);
+});
+
 test('two presses allow for always', async ({ page }) => {
   await page.clock.install();
   const server = await openChatWithCommand(page, { explanation: EXPLANATION });

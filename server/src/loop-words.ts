@@ -19,8 +19,11 @@ export type ShownState =
       goesOnAt: Date | null;
       lastDay: string;
     }
-  /** `isHeldUp`: another run has its place, or what is under way holds the money that is left. */
-  | { state: 'due'; since: Date; isHeldUp: boolean }
+  /**
+   * `isHeldUp`: another run has its place, or what is under way holds the money that is left.
+   * `startsSoon`: it has just become due, and the schedule has hardly had time to look.
+   */
+  | { state: 'due'; since: Date; isHeldUp: boolean; startsSoon: boolean }
   /** `nextRunAt` is null when its next run would come only after its last day. */
   | { state: 'coming_up'; nextRunAt: Date | null; lastDay: string };
 
@@ -65,7 +68,7 @@ export function stateInWords(shown: ShownState, timeZone: string): string {
   const inWords = (time: Date) => timeInWords(time, timeZone);
   switch (shown.state) {
     case 'deleted':
-      return `Gone with its runs on ${inWords(shown.goneAt)}`;
+      return `Deleted. Gone with its runs on ${inWords(shown.goneAt)}`;
     case 'ended':
       return `Ended, its last day was ${lastDayInWords(shown.lastDay)}`;
     case 'waiting':
@@ -80,7 +83,8 @@ export function stateInWords(shown: ShownState, timeZone: string): string {
         : `${limitInWords(shown)} Goes on ${dayInWords(shown.goesOnAt, timeZone)}.`;
     case 'due': {
       const since = `Due since ${inWords(shown.since)}`;
-      return shown.isHeldUp ? `${since}. It starts once what is under way has ended.` : since;
+      if (shown.isHeldUp) return `${since}. It starts once what is under way has ended.`;
+      return shown.startsSoon ? 'Starts in a moment' : since;
     }
     case 'coming_up':
       return shown.nextRunAt === null

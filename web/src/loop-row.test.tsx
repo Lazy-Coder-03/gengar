@@ -77,7 +77,7 @@ const STATES: [string, Partial<Row>, boolean][] = [
   ],
   [
     'deleted',
-    { state: 'deleted', stateLine: 'Gone with its runs on Fri 8 Jan 2027, 10:20' },
+    { state: 'deleted', stateLine: 'Deleted. Gone with its runs on Fri 8 Jan 2027, 10:20' },
     false,
   ],
 ];
@@ -113,6 +113,12 @@ test('one link, named by the name and described by its lines in their order', ()
     'Fri 1 Jan 2027, 09:00: nothing to say',
     '$0.00 of $5.00 this month',
   ]);
+});
+
+test('a first run under way has no last result, neither seen nor named', () => {
+  const { link } = show({ state: 'waiting', stateLine: 'A command waits.', lastLine: null });
+  expect(describedBy(link)).toEqual(['A command waits.', '$0.00 of $5.00 this month']);
+  expect(document.querySelector('.loop-row-last')).toBeNull();
 });
 
 test('words of the loop show hidden characters as codes, and are not translated', () => {

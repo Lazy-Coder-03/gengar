@@ -173,7 +173,8 @@ function skeletonRows(container: HTMLElement) {
   return container.querySelectorAll('.skeleton').length;
 }
 
-const INTRODUCTION = 'These run without asking, in every chat that has read no code.';
+const INTRODUCTION =
+  'These run without asking, in every chat and every run of a loop that has read no code.';
 
 test('the view is a region with a list under its heading', async () => {
   const { onBack, read, answerRead } = setUp();
