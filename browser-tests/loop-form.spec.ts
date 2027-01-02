@@ -372,6 +372,9 @@ test('the wheel scrolls the page and changes no amount', async ({ page }) => {
   await expect.poll(scrollTop).toBeLessThan(before);
   await page.mouse.wheel(0, -120);
   await expect(amount).toHaveValue('12');
+  // The wheel took the focus from the field, and Escape still closes the form.
+  await page.keyboard.press('Escape');
+  await expect(form(page)).toHaveCount(0);
 });
 
 /** An Enter in Name, at first a plain one and then one while a word is in composition. */

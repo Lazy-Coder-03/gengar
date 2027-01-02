@@ -230,6 +230,7 @@ export function LoopForm(props: LoopFormProps) {
     <form
       className="reminder-form loop-form"
       aria-label={formName}
+      tabIndex={-1}
       onSubmit={save}
       onKeyDown={pressKey}
     >
@@ -323,8 +324,12 @@ export function LoopForm(props: LoopFormProps) {
             min={1}
             max={limitForAll}
             step={1}
-            // The wheel would change the amount in a field that has the focus.
-            onWheel={(event) => event.currentTarget.blur()}
+            // The wheel would change the amount in a field that has the focus. The form takes it, so
+            // that Escape still closes the form.
+            onWheel={({ currentTarget }) => {
+              if (currentTarget !== document.activeElement) return;
+              currentTarget.form?.focus({ preventScroll: true, focusVisible: false });
+            }}
             value={fields.monthLimit}
             readOnly={isSaving}
             onChange={(event) => change({ monthLimit: event.target.value })}
