@@ -421,11 +421,12 @@ Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export]
 | `GET /api/loops/:id/runs/:runId` | 200 and [one run](#reading-and-setting-loops) |
 | `POST /api/loops/:id/runs/:runId/stop` | 204 once the run is stopped; it can show as running for a moment longer. 409 when it waits or has ended already |
 | `POST /api/loops/:id/runs/:runId/read` | 204 once it is noted that you saw how the run ended. 409 while it goes on |
-| `GET /api/push` | 200 `{ publicKey, hideWords, devicesOn }`: the key a browser needs to become a [device](#devices-that-get-notifications), whether the words are hidden, and how many devices are on |
+| `GET /api/push` | 200 `{ publicKey, hideWords, devicesOn, quietHours }`: the key a browser needs to become a [device](#devices-that-get-notifications), whether the words are hidden, how many devices are on, and the [quiet hours](#devices-that-get-notifications) |
 | `PUT /api/push/device` | takes `{ endpoint, keys: { p256dh, auth } }`; 204 once the [device](#devices-that-get-notifications) is on. 409 for one that was turned off from another device, and for an eleventh |
 | `DELETE /api/push/device` | takes `{ endpoint }`; 204 once the [device](#devices-that-get-notifications) is off |
 | `POST /api/push/others-off` | takes `{ endpoint }`, or `{}` from a browser that is no device; 204 once every other [device](#devices-that-get-notifications) is off |
 | `PUT /api/push/hide-words` | takes `{ hideWords }`; 204 once the words are [hidden](#devices-that-get-notifications) or shown on all devices |
+| `PUT /api/push/quiet-hours` | takes `{ from, to }`, or `{ off: true }`; 204 once the [quiet hours](#devices-that-get-notifications) are set or off |
 
 With `GENGAR_DEV_NO_LOGIN=1 npm start` running, and the ids it gives back:
 
@@ -1103,11 +1104,16 @@ A device has no tie to the login: it stays on after its login has ended and goes
 
 `hideWords` holds for all devices. It is false at first. While it is true, no notification that the server sends holds the words of a reminder, not even sealed. One that a push service has already taken cannot be called back, and can still show them.
 
+`quietHours` is one span for every day, such as `{ "from": "22:00", "to": "07:00" }` in Kolkata time, or null when it is off. At first it is from 22:00 to 07:00. It begins at `from`, ends just before `to`, and goes over midnight when `to` is the earlier time. It holds for all devices and for [loops](#loops) alone: a reminder comes at its time, also within it.
+
 | Code | `error` |
 |---|---|
 | 400 | `A device must be { endpoint, keys: { p256dh, auth } }: texts, as the browser gave them` |
 | 400 | `The body must be { endpoint }: the address of this device, as the browser gave it` |
 | 400 | `The choice must be { hideWords }: true or false` |
+| 400 | `Quiet hours must be { from, to }: times of day such as 22:00 and 07:00, or { off: true }` |
+| 400 | `This time does not exist. A time is written as 09:00.` |
+| 400 | `From and To are the same. Turn quiet hours off instead.` |
 | 400 | `Not turned on: the address of this device is not one of a push service.` |
 | 400 | `Not turned on: the keys of this device are not usable.` |
 | 409 | `Not turned on: this device was turned off.` |
@@ -1127,7 +1133,7 @@ curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
   http://127.0.0.1:4310/api/loops
 ```
 
-`lastDay` is today or a day in the year after it. `createId` is a UUID that the client makes for each new loop, so a request that is sent again makes no second one. The repeat answers 200 with the loop as it stands now. `when` is one of three:
+`lastDay` is today or a day in the year after it. Several spaces in a row in `name` are stored as one. `createId` is a UUID that the client makes for each new loop, so a request that is sent again makes no second one. The repeat answers 200 with the loop as it stands now. `when` is one of three:
 
 - `{ kind: "interval", minutes }`: 15, 30, 60, 120, 180, 360 or 720 minutes. The first run starts at once.
 - `{ kind: "times", timeOfDay, repeat, weekDays?, monthDay? }`: a time such as `09:00` in Kolkata, each `day`, `week` or `month`. A week needs `weekDays`, from 1 for Monday to 7 for Sunday, and a month needs `monthDay`, from 1 to 31. A shorter month has it on its last day.

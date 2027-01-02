@@ -25,6 +25,11 @@ const NOT_A_DEVICE =
 const NOT_AN_ENDPOINT =
   'The body must be { endpoint }: the address of this device, as the browser gave it';
 const NOT_A_CHOICE = 'The choice must be { hideWords }: true or false';
+const NOT_QUIET_HOURS =
+  'Quiet hours must be { from, to }: times of day such as 22:00 and 07:00, or { off: true }';
+const SAME_TIMES = 'From and To are the same. Turn quiet hours off instead.';
+const NO_SUCH_TIME = 'This time does not exist. A time is written as 09:00.';
+const AT_FIRST = { from: '22:00', to: '07:00' };
 const WRONG_ADDRESS = 'Not turned on: the address of this device is not one of a push service.';
 const WRONG_KEYS = 'Not turned on: the keys of this device are not usable.';
 const STOPPED = 'Not turned on: this device was turned off.';
@@ -112,7 +117,7 @@ async function readRows() {
 databaseTest('a device is turned on and off, and counted', async () => {
   expect(await ask('GET', '')).toEqual({
     status: 200,
-    body: { publicKey, hideWords: false, devicesOn: 0 },
+    body: { publicKey, hideWords: false, devicesOn: 0, quietHours: AT_FIRST },
   });
   const device = newDevice(`${SERVICE}/phone`);
   expect(await ask('PUT', '/device', device)).toEqual(NO_CONTENT);
@@ -269,8 +274,59 @@ databaseTest('an eleventh device is refused until one is off', async () => {
 databaseTest('the words are hidden for all devices or for none', async () => {
   for (const hideWords of [true, false]) {
     expect(await ask('PUT', '/hide-words', { hideWords })).toEqual(NO_CONTENT);
-    expect(await settings()).toEqual({ publicKey, hideWords, devicesOn: 0 });
+    expect(await settings()).toEqual({
+      publicKey,
+      hideWords,
+      devicesOn: 0,
+      quietHours: AT_FIRST,
+    });
   }
+});
+
+databaseTest('quiet hours are set and turned off', async () => {
+  expect(await settings()).toMatchObject({ quietHours: AT_FIRST });
+  const noon = { from: '12:30', to: '14:05' };
+  for (const quietHours of [noon, { from: '23:59', to: '00:00' }]) {
+    expect(await ask('PUT', '/quiet-hours', quietHours)).toEqual(NO_CONTENT);
+    expect(await settings()).toMatchObject({ quietHours });
+  }
+  // A second press, or one that got no answer before.
+  for (let press = 0; press < 2; press += 1) {
+    expect(await ask('PUT', '/quiet-hours', { off: true })).toEqual(NO_CONTENT);
+    expect(await settings()).toMatchObject({ quietHours: null, hideWords: false });
+  }
+  expect(await ask('PUT', '/quiet-hours', noon)).toEqual(NO_CONTENT);
+  expect(await settings()).toMatchObject({ quietHours: noon });
+});
+
+databaseTest('quiet hours that are refused change nothing', async () => {
+  const same = { from: '07:00', to: '07:00' };
+  expect(await ask('PUT', '/quiet-hours', same)).toEqual(refusal(400, SAME_TIMES));
+  const wrongBodies = [
+    undefined,
+    {},
+    { from: '22:00' },
+    { to: '07:00' },
+    { off: false },
+    { off: 'true' },
+    { off: true, from: '22:00', to: '07:00' },
+    { from: '22:00', to: '07:00', zone: 'UTC' },
+    { from: 22, to: 7 },
+    { from: null, to: null },
+  ];
+  for (const wrong of wrongBodies) {
+    expect(await ask('PUT', '/quiet-hours', wrong)).toEqual(refusal(400, NOT_QUIET_HOURS));
+  }
+  // An emptied field of the page gives an empty text.
+  for (const wrong of ['', '24:00', '22:60', '7:00', '22:00:30', '22:00\n']) {
+    for (const quietHours of [
+      { from: wrong, to: '07:00' },
+      { from: '22:00', to: wrong },
+    ]) {
+      expect(await ask('PUT', '/quiet-hours', quietHours)).toEqual(refusal(400, NO_SUCH_TIME));
+    }
+  }
+  expect(await settings()).toMatchObject({ quietHours: AT_FIRST });
 });
 
 databaseTest("a write of the push routes needs the page's Origin", async () => {
@@ -280,6 +336,7 @@ databaseTest("a write of the push routes needs the page's Origin", async () => {
     { method: 'DELETE', path: '/device', payload: { endpoint } },
     { method: 'POST', path: '/others-off', payload: { endpoint } },
     { method: 'PUT', path: '/hide-words', payload: { hideWords: true } },
+    { method: 'PUT', path: '/quiet-hours', payload: { off: true } },
   ] as const;
   const otherPages: Record<string, string>[] = [{}, { origin: 'https://other.example.com' }];
   for (const headers of otherPages) {
@@ -289,7 +346,7 @@ databaseTest("a write of the push routes needs the page's Origin", async () => {
     }
   }
   expect(await readRows()).toEqual([]);
-  expect(await settings()).toMatchObject({ hideWords: false });
+  expect(await settings()).toMatchObject({ hideWords: false, quietHours: AT_FIRST });
 });
 
 databaseTest('a failure of the database names no device', async () => {

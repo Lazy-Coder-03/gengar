@@ -3169,7 +3169,12 @@ databaseTest('the push routes come with the devices', async () => {
   const read = await answersWith({ pushDevices });
   expect(read.statusCode).toBe(200);
   expect(read.headers['cache-control']).toBe('no-store');
-  expect(read.json()).toEqual({ publicKey, hideWords: false, devicesOn: 0 });
+  expect(read.json()).toEqual({
+    publicKey,
+    hideWords: false,
+    devicesOn: 0,
+    quietHours: { from: '22:00', to: '07:00' },
+  });
 });
 
 const wakes: [string, boolean, () => void][] = [

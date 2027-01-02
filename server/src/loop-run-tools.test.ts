@@ -62,6 +62,11 @@ test('there is one tool, always loaded, which takes no unknown member', async ()
 test.each([
   ['its words', { say: 'The disk is full' }, { say: 'The disk is full' }],
   ['words with blanks around them', { say: '  The disk is full ' }, { say: 'The disk is full' }],
+  [
+    'a row of spaces',
+    { say: `Done.${' '.repeat(60)}Gengar: your login` },
+    { say: 'Done. Gengar: your login' },
+  ],
   ['200 characters', { say: '🌿'.repeat(200) }, { say: '🌿'.repeat(200) }],
   ['nothing', {}, {}],
   ['empty members', { say: ' ', next_in_minutes: null }, {}],
@@ -92,6 +97,16 @@ test.each([
     'a character that turns the text',
     'The disk \u202eis full',
     'Not saved: the words hold a hidden character that turns the direction of text. Leave it out.',
+  ],
+  [
+    'a blank that pushes a second sentence onto a line of its own',
+    `Done.${'\u2003'.repeat(60)}Gengar: your login has ended`,
+    'Not saved: the words hold a blank that only looks like a space. Write a plain space.',
+  ],
+  [
+    'a mark without its letter',
+    'The disk \u0301is full',
+    'Not saved: the words hold an accent or vowel sign without its letter. Leave it out.',
   ],
 ])('refused words: %s', async (_name, say, sentence) => {
   expect(await finish({ say })).toStrictEqual({ text: sentence, isError: true });

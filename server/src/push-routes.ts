@@ -1,7 +1,8 @@
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { DeviceRefusal, PushDevices } from './push-devices.ts';
+import type { QuietHours } from './quiet-hours.ts';
 
-// Only the types. What an address and the keys may be, the store of the devices says.
+// Only the types. What an address, the keys and a time may be, the store of the devices says.
 const deviceSchema = {
   type: 'object',
   required: ['endpoint', 'keys'],
@@ -36,11 +37,25 @@ const hideWordsSchema = {
   properties: { hideWords: { type: 'boolean' } },
 };
 
+const quietHoursSchema = {
+  type: 'object',
+  oneOf: [
+    {
+      required: ['from', 'to'],
+      additionalProperties: false,
+      properties: { from: { type: 'string' }, to: { type: 'string' } },
+    },
+    { required: ['off'], additionalProperties: false, properties: { off: { const: true } } },
+  ],
+};
+
 const NOT_A_DEVICE =
   'A device must be { endpoint, keys: { p256dh, auth } }: texts, as the browser gave them';
 const NOT_AN_ENDPOINT =
   'The body must be { endpoint }: the address of this device, as the browser gave it';
 const NOT_A_CHOICE = 'The choice must be { hideWords }: true or false';
+const NOT_QUIET_HOURS =
+  'Quiet hours must be { from, to }: times of day such as 22:00 and 07:00, or { off: true }';
 
 const REFUSAL_CODES: Record<DeviceRefusal['refused'], number> = {
   wrong_field: 400,
@@ -59,8 +74,7 @@ export function addPushRoutes(routes: FastifyInstance, devices: PushDevices) {
     async (request, reply) => {
       const { endpoint, keys } = request.body;
       const refusal = await devices.turnOn({ endpoint, ...keys });
-      if (refusal === undefined) return reply.code(204).send();
-      return reply.code(REFUSAL_CODES[refusal.refused]).send({ error: refusal.sentence });
+      return refusal ? sendRefusal(refusal, reply) : reply.code(204).send();
     },
   );
 
@@ -92,6 +106,20 @@ export function addPushRoutes(routes: FastifyInstance, devices: PushDevices) {
       return reply.code(204).send();
     },
   );
+
+  routes.put<{ Body: QuietHours | { off: true } }>(
+    '/api/push/quiet-hours',
+    { schema: { body: quietHoursSchema }, errorHandler: refuseBody(NOT_QUIET_HOURS) },
+    async (request, reply) => {
+      const { body } = request;
+      const refusal = await devices.setQuietHours('off' in body ? null : body);
+      return refusal ? sendRefusal(refusal, reply) : reply.code(204).send();
+    },
+  );
+}
+
+function sendRefusal({ refused, sentence }: DeviceRefusal, reply: FastifyReply) {
+  return reply.code(REFUSAL_CODES[refused]).send({ error: sentence });
 }
 
 function refuseBody(sentence: string) {

@@ -489,7 +489,7 @@ export function createLoopViews({
         await client.query('select from loops where id = $1 for update', [loopId]);
         if ((await readTimeZone(client, loopId, at)) === undefined) return UNKNOWN_LOOP;
         const { rows } = await client.query(
-          'select state from loop_runs where id = $1 and loop_id = $2 for update',
+          'select state, result from loop_runs where id = $1 and loop_id = $2 for update',
           [runId, loopId],
         );
         if (!rows[0]) return UNKNOWN_RUN;
@@ -499,11 +499,18 @@ export function createLoopViews({
           runId,
           at,
         ]);
-        // What is to be told of a newer run stays.
-        await client.query('update loops set tell_kind = null where id = $1 and tell_run_id = $2', [
-          loopId,
-          runId,
-        ]);
+        // What is to be told of a newer run stays. So does a limit that was noted over the words of
+        // this run, since they say nothing of it. The page of a run that was cut off names the limit,
+        // so then only the words that it was noted over are left to be told.
+        await client.query(
+          `update loops set tell_kind = (
+             select 'said' from loop_runs
+             where id = tell_run_id and read_at is null and result in ('said', 'no_result')
+           )
+           where id = $1 and case when tell_kind = 'limit'
+             then $3 = 'limit' and tell_run_id <= $2 else tell_run_id = $2 end`,
+          [loopId, runId, rows[0].result],
+        );
         return undefined;
       });
     },

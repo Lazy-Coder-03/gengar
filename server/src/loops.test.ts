@@ -402,6 +402,32 @@ databaseTest.each<[string, string, (loop: Loop) => Promise<unknown>, string[]]>(
   }
 });
 
+databaseTest('a limit that a delete ends untold does not count as told', async () => {
+  const cases = [
+    { kind: 'limit', toldAt: null, counts: false },
+    { kind: 'limit', toldAt: NOW, counts: true },
+    // As after the owner read the run that was cut off.
+    { kind: null, toldAt: null, counts: true },
+  ];
+  for (const { kind, toldAt, counts } of cases) {
+    const { id } = await make();
+    await pool.query(
+      "update loops set tell_kind = $1, limit_told_for = '2027-01-01', told_at = $2 where id = $3",
+      [kind, toldAt, id],
+    );
+    await loops.delete(id);
+    expect((await readRow(id)).limit_told_for !== null, `${kind}, ${toldAt}`).toBe(counts);
+  }
+});
+
+databaseTest('several spaces in a row are one in a name, and stay in a task', async () => {
+  const text = `Free${' '.repeat(60)}disk  space`;
+  const loop = await make({ name: text, task: text });
+  expect(loop).toMatchObject({ name: 'Free disk space', task: text });
+  const changed = accepted(await change(loop, { name: 'Full   disk', task: text }));
+  expect(changed).toMatchObject({ name: 'Full disk', task: text });
+});
+
 const CHANGED_MEANWHILE = {
   refused: 'changed_meanwhile',
   sentence: 'Not saved. This loop was changed meanwhile.',

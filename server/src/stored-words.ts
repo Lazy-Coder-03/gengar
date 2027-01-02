@@ -26,6 +26,14 @@ export function storedWords(words: string): string {
   return words.replace(JOINER_AFTER_WORD, '').trim();
 }
 
+/**
+ * The same for the name of a loop and the words of a run, which are one line of a notification. A row
+ * of spaces could push a second sentence onto a line of its own.
+ */
+export function storedLine(words: string): string {
+  return storedWords(words).replace(/ {2,}/g, ' ');
+}
+
 /** The sentence for the first thing that is wrong in the words of a reminder, or undefined. */
 export function whyWrongWords(words: string): string | undefined {
   const stored = storedWords(words);
@@ -40,9 +48,19 @@ export function whyWrongWords(words: string): string | undefined {
   return hidden && `Not saved: the words hold ${hidden}. Leave it out.`;
 }
 
+/**
+ * The same for the words of a run. Text that the run read can have chosen them, and with wide blanks
+ * a second sentence would look like one of Gengar's.
+ */
+export function whyWrongRunWords(words: string): string | undefined {
+  const stored = storedLine(words);
+  const misplaced = misplacedIn(stored);
+  return whyWrongWords(stored) ?? (misplaced && `Not saved: the words hold ${misplaced}`);
+}
+
 /** The sentence for the first thing that is wrong in the name of a loop, or undefined. */
 export function whyWrongName(name: string): string | undefined {
-  const stored = storedWords(name);
+  const stored = storedLine(name);
   if (stored === '') return 'The loop has no name.';
   if (lengthOf(stored) > NAME_LIMIT) {
     return `The name is longer than ${NAME_LIMIT} characters. Shorten it.`;
@@ -70,11 +88,17 @@ export function whyWrongTask(task: string): string | undefined {
 function whyMisleading(part: 'name' | 'task', stored: string): string | undefined {
   const hidden = hiddenIn(stored);
   if (hidden) return `The ${part} holds ${hidden}. Leave it out.`;
+  const misplaced = misplacedIn(stored);
+  return misplaced && `The ${part} holds ${misplaced}`;
+}
+
+/** What it is, and what to do about it. */
+function misplacedIn(stored: string): string | undefined {
   if (OTHER_BLANK.test(stored)) {
-    return `The ${part} holds a blank that only looks like a space. Write a plain space.`;
+    return 'a blank that only looks like a space. Write a plain space.';
   }
   if (MARK_WITHOUT_LETTER.test(stored)) {
-    return `The ${part} holds an accent or vowel sign without its letter. Leave it out.`;
+    return 'an accent or vowel sign without its letter. Leave it out.';
   }
   return undefined;
 }

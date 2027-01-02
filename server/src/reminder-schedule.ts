@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { inTransaction } from './database.ts';
-import type { PushDevices } from './push-devices.ts';
+import { ANSWER_AFTER_STOP_MILLISECONDS, type RoundDevices, sendToDevices } from './push-round.ts';
 import type { PushDevice, PushSender } from './push-sender.ts';
 import { firstTimeAfter, type ReminderRule } from './reminder-calendar.ts';
 import { type DueReminder, notificationFor } from './reminder-notification.ts';
@@ -10,13 +10,6 @@ const TICK_MILLISECONDS = 15_000;
 const BATCH_SIZE = 50;
 // Many reminders can have the same time, and each is a request to every device at once.
 const SENDS_PER_TICK = 20;
-/** The waits before the second and the third try. */
-const TRY_AGAIN_MILLISECONDS = [5_000, 30_000];
-// Three tries of 15 s with their waits end before it.
-const ROUND_LIMIT_MILLISECONDS = 90_000;
-// The push service may have what was sent already, and its answer tells. It comes within a second as
-// a rule.
-const ANSWER_AFTER_STOP_MILLISECONDS = 4_000;
 
 const DUE_COLUMNS = `id, words, time_zone as "timeZone", due_at as "dueAt",
   next_due_at as "nextDueAt", paused_at as "pausedAt", is_late as "isLate",
@@ -47,7 +40,7 @@ export function createReminderSchedule({
 }: {
   pool: Pool;
   now: () => Date;
-  devices: Pick<PushDevices, 'settings' | 'listOn' | 'stop'>;
+  devices: RoundDevices;
   sender: PushSender;
   /** Where the page is opened, without a slash at its end. */
   publicAddress: string;
@@ -92,79 +85,22 @@ export function createReminderSchedule({
     hideWords: boolean,
   ): Promise<void> {
     try {
-      const isSent = await sendToDevices(reminder, devicesOn, hideWords);
+      const isSent = await sendToDevices({
+        told: reminder,
+        devicesOn,
+        hideWords,
+        readAgain: () => readIfStillDue(pool, reminder),
+        notificationOf: (current, settings) => notificationFor(current, settings, publicAddress),
+        devices,
+        sender,
+        stopping: stopping.signal,
+        givingUp: givingUp.signal,
+      });
       const result = isSent ? 'sent' : 'not_delivered';
       await writeResult(pool, reminder, devicesOn.length === 0 ? 'no_device' : result);
     } catch (error) {
       // Without a result it is marked as not delivered after 3 minutes.
       console.error(`A notification was cut off (${errorKind(error)})`);
-    }
-  }
-
-  /** Whether at least one device's push service took it. */
-  async function sendToDevices(
-    reminder: DueReminder,
-    devicesOn: PushDevice[],
-    hideWords: boolean,
-  ): Promise<boolean> {
-    const limit = AbortSignal.timeout(ROUND_LIMIT_MILLISECONDS);
-    const noMoreTries = AbortSignal.any([stopping.signal, limit]);
-    const noAnswer = AbortSignal.any([givingUp.signal, limit]);
-    let isSent = false;
-
-    /** Returns the devices whose push service does not have it. */
-    async function sendOnce(
-      current: DueReminder,
-      waiting: PushDevice[],
-      settings: { hideWords: boolean },
-    ): Promise<PushDevice[]> {
-      const { payload, ...options } = notificationFor(current, settings, publicAddress);
-      const results = await Promise.all(
-        waiting.map((device) => sender.send(device, payload, options, noAnswer)),
-      );
-      if (results.includes('taken')) isSent = true;
-      for (const [index, device] of waiting.entries()) {
-        if (results[index] === 'gone') await stopGone(device);
-      }
-      return waiting.filter((_device, index) => results[index] === 'not-taken');
-    }
-
-    let left = await sendOnce(reminder, devicesOn, { hideWords });
-    for (const milliseconds of TRY_AGAIN_MILLISECONDS) {
-      if (left.length === 0 || noMoreTries.aborted) break;
-      await waitUnlessEnded(milliseconds, noMoreTries);
-      if (noMoreTries.aborted) break;
-      const next = await readForNextTry(reminder, left);
-      if (next === undefined || noMoreTries.aborted) break;
-      left = await sendOnce(next.current, next.stillOn, next.settings);
-    }
-    return isSent;
-  }
-
-  /** What holds after the wait. Undefined when the reminder is not due any more or a read failed. */
-  async function readForNextTry(reminder: DueReminder, left: PushDevice[]) {
-    try {
-      const current = await readIfStillDue(pool, reminder);
-      if (current === undefined) return undefined;
-      // The owner may have hidden the words or turned a device off during the wait.
-      const settings = await devices.settings();
-      const endpoints = left.map(({ endpoint }) => endpoint);
-      const devicesOn = await devices.listOn();
-      const stillOn = devicesOn.filter(({ endpoint }) => endpoints.includes(endpoint));
-      return { current, settings, stillOn };
-    } catch (error) {
-      // Not thrown, since another device may have been told, which the result has to say.
-      console.error(`A notification was not tried again (${errorKind(error)})`);
-      return undefined;
-    }
-  }
-
-  async function stopGone({ endpoint }: PushDevice): Promise<void> {
-    try {
-      await devices.stop(endpoint);
-    } catch (error) {
-      // The others still get theirs, and this one is found gone again by the next notification.
-      console.error(`A device that is gone could not be stopped (${errorKind(error)})`);
     }
   }
 
@@ -291,17 +227,6 @@ async function markCutOffRounds(pool: Pool, now: Date): Promise<void> {
        and is_due`,
     [now],
   );
-}
-
-function waitUnlessEnded(milliseconds: number, signal: AbortSignal): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  const timer = setTimeout(resolve, milliseconds);
-  const end = () => {
-    clearTimeout(timer);
-    resolve();
-  };
-  signal.addEventListener('abort', end, { once: true });
-  return promise;
 }
 
 async function removeEnded(pool: Pool, now: Date): Promise<void> {
