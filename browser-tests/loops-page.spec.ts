@@ -133,6 +133,11 @@ function region(page: Page) {
   return page.locator('main').getByRole('group', { name: 'Loops' });
 }
 
+/** Without the two views in the row over them. */
+function rows(page: Page) {
+  return region(page).getByRole('listitem').getByRole('link');
+}
+
 function button(page: Page, name: string) {
   return region(page).getByRole('button', { name, exact: true });
 }
@@ -191,8 +196,9 @@ for (const size of WIDTHS) {
       'Ended',
       'Deleted in the last 7 days',
       'Limit for all loops',
+      'Notifications',
     ]);
-    await expect(region(page).getByRole('link')).toHaveCount(6);
+    await expect(rows(page)).toHaveCount(6);
     expect(await faults(page)).toEqual([]);
     // No name and no last result takes more than three lines.
     const tall = await region(page).evaluate((scroller) =>
@@ -226,10 +232,14 @@ test('skip link and focus', async ({ page }) => {
   await answerLoops(page);
   await openLoops(page, { width: 390, height: 844, textSize: '100%' });
   await expect(region(page)).toBeFocused();
+  for (const view of ['Reminders', 'Loops']) {
+    await page.keyboard.press('Tab');
+    await expect(region(page).getByRole('link', { name: view, exact: true })).toBeFocused();
+  }
   await page.keyboard.press('Tab');
   await expect(button(page, 'New loop')).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(region(page).getByRole('link').first()).toBeFocused();
+  await expect(rows(page).first()).toBeFocused();
 
   // The link stands before the chat list, which only a wide page has beside the loops.
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -273,12 +283,11 @@ for (const size of WIDTHS.slice(0, 2)) {
     expect(server.loops).toHaveLength(6);
 
     await button(page, 'Change').focus();
-    const rows = region(page).getByRole('link');
     for (let index = 5; index >= 0; index -= 1) {
       await page.keyboard.press('Shift+Tab');
-      await expect(rows.nth(index)).toBeFocused();
+      await expect(rows(page).nth(index)).toBeFocused();
       const under = (await boxOf(notice)).bottom;
-      expect((await boxOf(rows.nth(index))).top).toBeGreaterThanOrEqual(under);
+      expect((await boxOf(rows(page).nth(index))).top).toBeGreaterThanOrEqual(under);
     }
   });
 }
@@ -289,12 +298,12 @@ test('a new loop', async ({ page }) => {
   await button(page, 'New loop').click();
   const name = region(page).getByLabel('Name', { exact: true });
   await expect(name).toBeFocused();
-  await expect(region(page).getByRole('link')).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(0);
 
   // Escape brings the list back, with the focus on New loop.
   await page.keyboard.press('Escape');
   await expect(button(page, 'New loop')).toBeFocused();
-  await expect(region(page).getByRole('link')).toHaveCount(6);
+  await expect(rows(page)).toHaveCount(6);
 
   await waitForPause(page);
   await button(page, 'New loop').click();
@@ -308,7 +317,7 @@ test('a new loop', async ({ page }) => {
   expect(server.made).toHaveLength(1);
   await page.goBack();
   await expect(page).toHaveURL(/\/loops$/);
-  await expect(region(page).getByRole('link')).toHaveCount(6);
+  await expect(rows(page)).toHaveCount(6);
   await expect(page.getByRole('form')).toHaveCount(0);
 });
 

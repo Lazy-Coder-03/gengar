@@ -6,7 +6,7 @@ import { ignoreHeldEnter, LoadFailure } from './chat-list-rows.tsx';
 import { useDroppedFiles } from './dropped-files.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import type { StatusLineWords } from './one-memory.tsx';
-import { isPressTooSoonAfter } from './press-pause.ts';
+import { type PageView, PageViewsRow } from './page-views-row.tsx';
 import type { Push } from './push-device-state.ts';
 import { ReminderForm } from './reminder-form.tsx';
 import { ReminderList, rowOf } from './reminder-list.tsx';
@@ -23,7 +23,12 @@ import {
 import { useArrival } from './reminders-page-arrival.ts';
 import { type OpenForm, useForms, useUnseenResult } from './reminders-page-forms.ts';
 import { useHoldWhileWaiting } from './reminders-page-hold.ts';
-import { RemindersPageLine } from './reminders-page-line.tsx';
+import {
+  goToNotifications,
+  lineOfNotifications,
+  RemindersPageLine,
+} from './reminders-page-line.tsx';
+import { useRestAfterChange } from './reminders-page-rest.ts';
 import { RemindersPageStrip } from './reminders-page-strip.tsx';
 import type { Reminder, RemindersApi } from './reminders-types.ts';
 import { bringIntoView } from './use-counted-press.ts';
@@ -32,13 +37,15 @@ import type { RemindersRead } from './use-reminders.ts';
 import './memories-page.css';
 import './reminders-page.css';
 
-const NO_DEVICE = 'No device gets notifications. Reminders show only here.';
-const OFF_UNASKED = 'Notifications were turned off on this device.';
-
 type RemindersPageProps = RemindersRead &
   RemindersReads &
   StatusLineWords & {
-    place: RemindersPlace; // a new object at each step of the browser's history
+    // A new object at each step of the browser's history. Out of sight that of the page on show.
+    place: RemindersPlace;
+    // Else the page is there alone for its forms, which a tap to another page has laid aside.
+    isInSight?: boolean;
+    isSwitched?: boolean; // it came in the place of the other view
+    onOpenView?(view: PageView): void;
     api: RemindersApi;
     push?: Push; // without it the page has nothing about notifications
     isReloading: boolean; // for a new login
@@ -51,7 +58,7 @@ type RemindersPageProps = RemindersRead &
 /** What stands under the bar at an address of the reminders. */
 export function RemindersPage(props: RemindersPageProps) {
   const { place, list, listedAt, failedAt, problem, isReloading, onRetry, noteForm } = props;
-  const { formStep, push } = props;
+  const { formStep, push, isInSight = true } = props;
   // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
   const regionRef = useRef<HTMLDivElement>(null);
@@ -64,7 +71,7 @@ export function RemindersPage(props: RemindersPageProps) {
   const isListNew = listedAt === place;
   const isGone = reminderId !== undefined && isListNew && !isThere(reminderId);
 
-  const { forms, formInSight, ...formActs } = useForms(place);
+  const { forms, formInSight, ...formActs } = useForms<OpenForm>(place);
   const isAnyForm = forms.length > 0;
   useEffect(() => {
     if (!isAnyForm) return;
@@ -82,7 +89,8 @@ export function RemindersPage(props: RemindersPageProps) {
     if (isFormOpen && regionRef.current) regionRef.current.scrollTop = 0;
   }, [isFormOpen]);
 
-  const rowPresses = useRowPresses(props);
+  const sayInSight = useSayInSight(isInSight, props);
+  const rowPresses = useRowPresses({ ...props, say: sayInSight });
   const { presses: allPresses, press, last } = rowPresses;
   const unseen = useUnseenResult(place, last?.number);
   // The way back in stands over the list, and until then no press can be tried again.
@@ -106,16 +114,14 @@ export function RemindersPage(props: RemindersPageProps) {
 
   // Kept, since the page is drawn again for every piece of a reply that runs behind it.
   const drawnRows = useMemo(() => JSON.stringify(list?.reminders), [list]);
-  // Of a device that is on, the count can be from before that.
-  const hasNoDevice =
-    push?.settings?.devicesOn === 0 && push.device !== 'on' && list && list.reminders.length > 0;
-  const isOffUnasked = push?.isOffUnasked === true;
-  const hasLine = hasNoDevice || (isOffUnasked && (list || shownProblem));
+  const hasRows = list !== undefined && list.reminders.length > 0;
+  const isAnswered = list !== undefined || shownProblem !== undefined;
+  const line = lineOfNotifications(push, { hasRows, isAnswered });
   const failedPresses = keptOf(presses, (one) => !isSaving(one));
   const refusePressTooSoon = useRestAfterChange(
     JSON.stringify([
       [drawnRows, shownProblem, isGone, open.id, failedPresses, isFormOpen],
-      [hasNoDevice, isOffUnasked, push?.device, push?.settings?.devicesOn],
+      [line, push?.device, push?.settings?.devicesOn],
     ]),
   );
 
@@ -137,21 +143,6 @@ export function RemindersPage(props: RemindersPageProps) {
     if (wasLaidAside) fieldInSight(regionRef.current)?.focus();
     // A press that waits, or got no answer, can have been saved.
     formStep.add(() => cancelForm(opened, true));
-  }
-
-  /**
-   * Asks the browser nothing, which only the button there does. The ring shows after a tap too: where
-   * the whole page is in sight, nothing else would show that the press did something.
-   */
-  function goToNotifications(region: HTMLElement | null) {
-    if (refusePressTooSoon()) return;
-    const part = region?.querySelector<HTMLElement>('.reminder-notifications');
-    part?.previousElementSibling?.scrollIntoView({ block: 'start' });
-    // What is about this device comes first there. Without a button its sentence says what to do.
-    const own = part?.firstElementChild;
-    const target = own?.querySelector('button') ?? own?.querySelector('p') ?? region;
-    target?.focus({ preventScroll: true, focusVisible: true });
-    if (target !== region) bringIntoView(target);
   }
 
   /** The focus goes back to the button that opened the form. */
@@ -193,14 +184,14 @@ export function RemindersPage(props: RemindersPageProps) {
     rowPresses.tell(resultOfSaving(stored));
   }
 
-  // A problem or a line that goes takes its button with it, and the focus that this had. A form that is laid
-  // aside does too, but the browser takes the focus from an unseen field only a frame later.
+  // A problem or a line that goes takes its button with it, and the focus that this had. A form that is
+  // laid aside does too, but the browser takes the focus from an unseen field only a frame later.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change takes the focus once
   useEffect(() => {
     const { activeElement } = document;
     if (activeElement !== document.body && !activeElement?.closest('[hidden]')) return;
     regionRef.current?.focus({ focusVisible: false });
-  }, [shownProblem, place, hasNoDevice, isOffUnasked]);
+  }, [shownProblem, place, line]);
 
   // The New reminder of an empty list goes when a reminder comes, and another stands over the list.
   const isListEmpty = list?.reminders.length === 0;
@@ -211,24 +202,18 @@ export function RemindersPage(props: RemindersPageProps) {
     (region.querySelector<HTMLElement>('.reminders-page-new') ?? region).focus();
   }, [isListEmpty]);
 
-  // It stands at one of two places, and with the key its button keeps the focus from one to the other.
-  const newReminder = list && list.reminders.length > 0 && (
-    <div
-      key="new"
-      className="all-memories-row reminders-page-row"
-      data-stays={isNewLaidAside || undefined}
-    >
-      {/* It has the build of the export of the memories. */}
+  function newButton(className: string) {
+    return (
       <button
         type="button"
-        className="all-memories-export reminders-page-new"
+        className={`${className} reminders-page-new`}
         onClick={() => openForm()}
         onKeyDown={ignoreHeldEnter}
       >
         {wordOfNew}
       </button>
-    </div>
-  );
+    );
+  }
 
   return (
     <>
@@ -240,6 +225,8 @@ export function RemindersPage(props: RemindersPageProps) {
         role="group"
         aria-label="Reminders"
         tabIndex={-1}
+        hidden={!isInSight}
+        data-is-switched={props.isSwitched || undefined}
       >
         {forms.map((form) => (
           <div key={form.key} className="all-memories" hidden={form !== formInSight}>
@@ -266,10 +253,15 @@ export function RemindersPage(props: RemindersPageProps) {
             />
           </div>
         ))}
-        {!formInSight && (
+        {isInSight && !formInSight && (
           <div className="all-memories">
-            {/* While it stays in sight it stands over the notice, whose height nobody knows. */}
-            {isNewLaidAside && newReminder}
+            <PageViewsRow
+              view="reminders"
+              onOpenView={props.onOpenView}
+              isStaying={isNewLaidAside && !isListEmpty}
+            >
+              {!isListEmpty && newButton('all-memories-export')}
+            </PageViewsRow>
             {shownProblem && (
               <div className="all-memories-notice">
                 {shownProblem === 'login-ended' ? (
@@ -279,7 +271,6 @@ export function RemindersPage(props: RemindersPageProps) {
                 )}
               </div>
             )}
-            {!isNewLaidAside && newReminder}
             {isChangedWithoutRow ? (
               <p className="chat-list-failure-line reminders-page-gone" role="alert">
                 <AlertMark />
@@ -292,33 +283,25 @@ export function RemindersPage(props: RemindersPageProps) {
                 </p>
               )
             )}
-            {hasLine && (
+            {line && (
               <RemindersPageLine
-                sentence={hasNoDevice ? NO_DEVICE : OFF_UNASKED}
-                onTurnOn={() => goToNotifications(regionRef.current)}
-                onLeaveOff={
-                  hasNoDevice
-                    ? undefined
-                    : () => {
-                        if (!refusePressTooSoon()) push?.leaveOff();
-                      }
-                }
+                line={line}
+                onlyHere="Reminders show only here."
+                onTurnOn={() => {
+                  if (!refusePressTooSoon()) goToNotifications(regionRef.current);
+                }}
+                onLeaveOff={() => {
+                  if (!refusePressTooSoon()) push?.leaveOff();
+                }}
               />
             )}
             {isListEmpty && (
               <>
                 <p className="all-memories-lead">No reminders yet.</p>
-                <button
-                  type="button"
-                  className="quiet-button reminders-page-new"
-                  onClick={() => openForm()}
-                  onKeyDown={ignoreHeldEnter}
-                >
-                  {wordOfNew}
-                </button>
+                {newButton('quiet-button')}
               </>
             )}
-            {list && list.reminders.length > 0 && (
+            {hasRows && (
               <>
                 <p className="all-memories-muted">Times are Kolkata time.</p>
                 <ReminderList
@@ -337,7 +320,7 @@ export function RemindersPage(props: RemindersPageProps) {
                 />
               </>
             )}
-            {push && (list || shownProblem) && (
+            {push && isAnswered && (
               <ReminderNotifications
                 push={push}
                 refusePressTooSoon={refusePressTooSoon}
@@ -348,7 +331,7 @@ export function RemindersPage(props: RemindersPageProps) {
           </div>
         )}
       </div>
-      {(last?.hasStrip || unseen.hasStrip) && !formInSight && (
+      {isInSight && !formInSight && (last?.hasStrip || unseen.hasStrip) && (
         <RemindersPageStrip result={unseen.result ?? last?.result} />
       )}
     </>
@@ -372,20 +355,18 @@ function isSaving({ state }: RowPress): boolean {
   return state === 'saving';
 }
 
-/**
- * Whether a press comes too soon after `drawn` last changed, which can bring another button under a
- * finger. Such a press starts the rest anew: steady taps are all meant for what stood there before.
- */
-function useRestAfterChange(drawn: string) {
-  const changedAtRef = useRef(Number.NEGATIVE_INFINITY);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each change is noted once
+/** What a press here brought is told at this page alone, also where its answer comes later. */
+function useSayInSight(isInSight: boolean, { say, takeBack }: StatusLineWords) {
+  const isInSightRef = useRef(isInSight);
+  const saidRef = useRef('');
   useLayoutEffect(() => {
-    changedAtRef.current = performance.now();
-  }, [drawn]);
+    isInSightRef.current = isInSight;
+    if (!isInSight) takeBack(saidRef.current);
+  }, [isInSight, takeBack]);
 
-  return function refusePressTooSoon(): boolean {
-    if (!isPressTooSoonAfter(changedAtRef.current)) return false;
-    changedAtRef.current = performance.now();
-    return true;
+  return (words: string) => {
+    if (!isInSightRef.current) return;
+    saidRef.current = words;
+    say(words);
   };
 }

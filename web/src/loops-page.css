@@ -1,8 +1,3 @@
-/* New loop stands at the right end, also where the views are not in the row. */
-.loops-page-row > .loops-page-new {
-  margin-left: auto;
-}
-
 .all-memories > .loops-page-explanation {
   margin: 0 0 var(--space-12);
 }

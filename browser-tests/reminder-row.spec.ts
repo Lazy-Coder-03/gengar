@@ -268,6 +268,9 @@ test('the keyboard marks one as done, and the focus shows on the next', async ({
   await page.goto('/reminders');
   await expect(region(page)).toBeFocused();
   await page.waitForTimeout(500);
+  // The two views, before the button in their row.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(region(page).getByRole('button', { name: 'New reminder' })).toBeFocused();
   // In the line about no device.

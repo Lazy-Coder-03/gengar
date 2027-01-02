@@ -69,6 +69,7 @@ import {
 import { ModelSheet } from './model-sheet.tsx';
 import { OneLoop } from './one-loop.tsx';
 import { useLoopVisit } from './one-loop-visit.ts';
+import { type PageView, useViewSwitch } from './page-views-row.tsx';
 import {
   PointList,
   PointsNotLoaded,
@@ -223,6 +224,7 @@ type StatusLine = {
 // What of a chat was not sent. Files count first, with or without words.
 type Unsent = 'nothing' | 'text' | 'files';
 
+const REMINDERS_AND_LOOPS = 'Reminders and loops';
 // The opener of the bar's menu button. A row's names its list and its chat.
 const BAR = 'bar';
 
@@ -263,12 +265,17 @@ export function App(props: AppProps) {
   const [openSheet, setOpenSheet] = useState<OpenSheet>();
   const [memoriesVisits] = useState(createVisits);
   const holdsTypedText = () => memoriesVisits.keptTexts.size > 0;
-  // Of reminders, loops and settings. Two of them can be open at once.
+  // Of reminders, loops and settings. Two of them can be open at once. At once, where the state is
+  // drawn later: the words about an ended login follow it.
   const openForms = useRef(0);
+  const [openFormCount, setOpenFormCount] = useState(0);
   const noteForm = useCallback((isOpen: boolean) => {
     openForms.current += isOpen ? 1 : -1;
+    setOpenFormCount(openForms.current);
   }, []);
   const isFormOpen = () => openForms.current > 0;
+  const reminderForms = useFormsOfPage(noteForm);
+  const newLoopForm = useFormsOfPage(noteForm);
   const login = useEndedLogin(holdsTypedText, isFormOpen, () => {
     setAskedChange(undefined);
     setAskedAct(undefined);
@@ -283,6 +290,12 @@ export function App(props: AppProps) {
   const isAtRun = loopId !== undefined && runId !== undefined;
   const isAtLoop = loopId !== undefined && runId === undefined;
   const isAtLoops = address.loops !== undefined && loopId === undefined;
+  let shownView: PageView | undefined;
+  if (remindersPlace) shownView = 'reminders';
+  if (isAtLoops) shownView = 'loops';
+  const views = useViewSwitch(shownView);
+  // A tap on a notification leads from a list to any of these, and the way back is among them.
+  const placeOfLists = remindersPlace ?? address.loops;
   // The chat is still open behind each of them, but nothing of it shows or is heard.
   const isChatBehind =
     memoriesPlace !== undefined || remindersPlace !== undefined || address.loops !== undefined;
@@ -348,7 +361,7 @@ export function App(props: AppProps) {
   const loopVisit = useLoopVisit(loopId, runId);
   const loops = useLoops(loopsApi, address.loops, login.handleEnded);
   const loopsVisit = useLoopsVisit(address.loops !== undefined);
-  const push = usePush(pushApi, remindersPlace, login.handleEnded);
+  const push = usePush(pushApi, shownView && placeOfLists, login.handleEnded);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
@@ -672,7 +685,15 @@ export function App(props: AppProps) {
     else address.openLoop(loopId);
   }
 
-  function openTappedReminder(tapped: string) {
+  /** From the row over the reminders and the loops. */
+  function openView(view: PageView) {
+    if (view !== shownView) views.notePress();
+    settleOnLeavingPage();
+    if (view === 'reminders') address.openReminders();
+    else address.openLoops();
+  }
+
+  function openTappedPlace(tapped: string) {
     // What lies over the page gives the focus back as it closes, so it closes first.
     flushSync(() => {
       leaveByHistory();
@@ -680,7 +701,7 @@ export function App(props: AppProps) {
     });
     address.openTapped(tapped);
   }
-  useTapOnNotification(openTappedReminder);
+  useTapOnNotification(openTappedPlace);
 
   function leaveForChat() {
     returnShowsRing.current = isRingInPane();
@@ -1288,7 +1309,7 @@ export function App(props: AppProps) {
       lateBackup={lateBackup}
       openChatId={shownChatId}
       isAtMemories={memoriesPlace !== undefined}
-      isAtReminders={remindersPlace !== undefined}
+      isAtRemindersOrLoops={placeOfLists !== undefined}
       meetingWords={firstMeeting.words}
       isMeetingStarting={firstMeeting.isStarting}
       hasMeetingFailed={firstMeeting.hasFailed}
@@ -1319,6 +1340,7 @@ export function App(props: AppProps) {
     ? {
         name: 'Run',
         heading: run.loopName === undefined ? 'Run' : withCodes(run.loopName),
+        isNamedByOwner: true,
         backButton: (
           <button type="button" className="frame-back-to-chat" onClick={() => leaveForLoop(loopId)}>
             Back to loop
@@ -1326,9 +1348,13 @@ export function App(props: AppProps) {
         ),
       }
     : undefined;
-  let loopPage: { name: string; heading: string } | undefined;
-  if (isAtLoop) loopPage = { name: 'Loop', heading: 'Reminders and loops' };
-  if (isAtLoops) loopPage = { name: 'Loops', heading: 'Reminders and loops' };
+  let listPage: { name: string; heading: string } | undefined;
+  if (remindersPlace) listPage = { name: 'Reminders', heading: REMINDERS_AND_LOOPS };
+  if (isAtLoops) listPage = { name: 'Loops', heading: REMINDERS_AND_LOOPS };
+  if (isAtLoop) listPage = { name: 'Loop', heading: REMINDERS_AND_LOOPS };
+  // With a form that is laid aside a page is kept, out of sight, until the chat or the memories come.
+  const drawsReminders = remindersPlace || (placeOfLists && reminderForms.isAny);
+  const drawsLoops = isAtLoops || (placeOfLists && newLoopForm.isAny);
 
   return (
     <>
@@ -1337,8 +1363,7 @@ export function App(props: AppProps) {
         title={chat.isGone ? undefined : isBarMenuOpen ? menu.barTitle : barTitle}
         isNewChat={chatId === undefined}
         memories={memoriesPlace}
-        isAtReminders={remindersPlace !== undefined}
-        page={loopPage ?? runPage}
+        page={listPage ?? runPage}
         announcement={statusLine.words}
         menuButton={
           chatId !== undefined &&
@@ -1407,7 +1432,95 @@ export function App(props: AppProps) {
         onNewChat={startNewChat}
         onBackToChat={leaveForChat}
       >
-        {memoriesPlace ? (
+        {placeOfLists && (
+          <HoldsTypedText value={() => holdsTypedText() || openFormCount > 0}>
+            {drawsReminders && (
+              <RemindersPage
+                place={placeOfLists}
+                isInSight={shownView === 'reminders'}
+                isSwitched={views.isSwitched}
+                onOpenView={openView}
+                api={remindersApi}
+                push={push}
+                list={reminders.list}
+                listedAt={reminders.listedAt}
+                failedAt={reminders.failedAt}
+                problem={reminders.problem}
+                isReloading={login.isReloading}
+                onRetry={reminders.retry}
+                readAgain={reminders.readAgain}
+                readAfterChange={reminders.readAfterChange}
+                say={statusLine.say}
+                takeBack={statusLine.takeBack}
+                noteForm={reminderForms.note}
+                formStep={address.formStep}
+              />
+            )}
+            {drawsLoops && (
+              <LoopsPage
+                place={placeOfLists}
+                isInSight={isAtLoops}
+                isSwitched={views.isSwitched}
+                onOpenView={openView}
+                push={push}
+                list={loops.list}
+                problem={loops.problem}
+                onRetry={loops.retry}
+                readAgain={loops.readAgain}
+                api={loopsApi}
+                creditUsd={credit.credit?.sizeUsd}
+                isReloading={login.isReloading}
+                hasLoginEnded={login.notice !== undefined}
+                visit={loopsVisit}
+                noteForm={noteForm}
+                noteNewLoopForm={newLoopForm.note}
+                formStep={address.formStep}
+                say={statusLine.say}
+                takeBack={statusLine.takeBack}
+                onLoginEnded={login.handleEnded}
+                onOpenLoop={(id) => address.openLoop(id)}
+                onOpenNewLoop={openNewLoop}
+              />
+            )}
+            {isAtLoop && (
+              <OneLoop
+                key={loopId}
+                loopId={loopId}
+                api={loopsApi}
+                isReloading={login.isReloading}
+                hasLoginEnded={login.notice !== undefined}
+                visit={loopVisit}
+                noteForm={noteForm}
+                formStep={address.formStep}
+                say={statusLine.say}
+                takeBack={statusLine.takeBack}
+                onLoginEnded={login.handleEnded}
+                onOpenLoops={leaveForLoops}
+                onOpenRun={(openedRunId) => address.openRun(loopId, openedRunId)}
+              />
+            )}
+            {isAtRun && (
+              <RunPage
+                key={`${loopId}/${runId}`}
+                loopId={loopId}
+                runId={runId}
+                read={run}
+                loopsApi={loopsApi}
+                api={api}
+                openReplyStream={openReplyStream}
+                drafts={drafts}
+                isReloading={login.isReloading}
+                hasLoginEnded={login.notice !== undefined}
+                say={statusLine.say}
+                takeBack={statusLine.takeBack}
+                onLoginEnded={login.handleEnded}
+                onAsk={hideNotice}
+                onAlwaysAllowed={readAlwaysAllowedInView}
+              />
+            )}
+          </HoldsTypedText>
+        )}
+        {memoriesPlace && (
           <HoldsTypedText value={holdsTypedText}>
             <MemoriesPage
               place={memoriesPlace}
@@ -1426,86 +1539,8 @@ export function App(props: AppProps) {
               onOpenChat={openChatOfMemory}
             />
           </HoldsTypedText>
-        ) : remindersPlace ? (
-          <HoldsTypedText value={() => holdsTypedText() || isFormOpen()}>
-            <RemindersPage
-              place={remindersPlace}
-              api={remindersApi}
-              push={push}
-              list={reminders.list}
-              listedAt={reminders.listedAt}
-              failedAt={reminders.failedAt}
-              problem={reminders.problem}
-              isReloading={login.isReloading}
-              onRetry={reminders.retry}
-              readAgain={reminders.readAgain}
-              readAfterChange={reminders.readAfterChange}
-              say={statusLine.say}
-              takeBack={statusLine.takeBack}
-              noteForm={noteForm}
-              formStep={address.formStep}
-            />
-          </HoldsTypedText>
-        ) : isAtLoops ? (
-          <HoldsTypedText value={() => holdsTypedText() || isFormOpen()}>
-            <LoopsPage
-              list={loops.list}
-              problem={loops.problem}
-              onRetry={loops.retry}
-              readAgain={loops.readAgain}
-              api={loopsApi}
-              creditUsd={credit.credit?.sizeUsd}
-              isReloading={login.isReloading}
-              hasLoginEnded={login.notice !== undefined}
-              visit={loopsVisit}
-              noteForm={noteForm}
-              formStep={address.formStep}
-              say={statusLine.say}
-              takeBack={statusLine.takeBack}
-              onLoginEnded={login.handleEnded}
-              onOpenLoop={(id) => address.openLoop(id)}
-              onOpenNewLoop={openNewLoop}
-            />
-          </HoldsTypedText>
-        ) : isAtLoop ? (
-          <HoldsTypedText value={holdsTypedText}>
-            <OneLoop
-              key={loopId}
-              loopId={loopId}
-              api={loopsApi}
-              isReloading={login.isReloading}
-              hasLoginEnded={login.notice !== undefined}
-              visit={loopVisit}
-              noteForm={noteForm}
-              formStep={address.formStep}
-              say={statusLine.say}
-              takeBack={statusLine.takeBack}
-              onLoginEnded={login.handleEnded}
-              onOpenLoops={leaveForLoops}
-              onOpenRun={(openedRunId) => address.openRun(loopId, openedRunId)}
-            />
-          </HoldsTypedText>
-        ) : isAtRun ? (
-          <HoldsTypedText value={holdsTypedText}>
-            <RunPage
-              key={`${loopId}/${runId}`}
-              loopId={loopId}
-              runId={runId}
-              read={run}
-              loopsApi={loopsApi}
-              api={api}
-              openReplyStream={openReplyStream}
-              drafts={drafts}
-              isReloading={login.isReloading}
-              hasLoginEnded={login.notice !== undefined}
-              say={statusLine.say}
-              takeBack={statusLine.takeBack}
-              onLoginEnded={login.handleEnded}
-              onAsk={hideNotice}
-              onAlwaysAllowed={readAlwaysAllowedInView}
-            />
-          </HoldsTypedText>
-        ) : (
+        )}
+        {!isChatBehind && (
           <MessageList
             chatKey={chat.chatKey}
             sentCount={chat.sentCount}
@@ -1865,6 +1900,19 @@ function forgetsWhatIsUndone(api: Api, visits: Visits): Api {
       return answer;
     },
   };
+}
+
+/** Whether a page that stays for its forms has any, which `note` tells the app as well. */
+function useFormsOfPage(noteForm: (isOpen: boolean) => void) {
+  const [isAny, setIsAny] = useState(false);
+  const note = useCallback(
+    (isOpen: boolean) => {
+      setIsAny(isOpen);
+      noteForm(isOpen);
+    },
+    [noteForm],
+  );
+  return { isAny, note };
 }
 
 /**

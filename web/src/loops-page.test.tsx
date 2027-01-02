@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode, useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { LoopsPlace } from './chat-address.ts';
@@ -6,19 +6,23 @@ import { createLoopsApiFake, loop, loopRow, loopsList } from './loops-api-fake.t
 import { LoopsPage, type LoopsVisit } from './loops-page.tsx';
 import type { LoopRow } from './loops-types.ts';
 import { loginEnded, noConnection } from './memories-api-fake.ts';
+import type { Push } from './push-device-state.ts';
 import { useLoops } from './use-loops.ts';
 
 let api: ReturnType<typeof createLoopsApiFake>;
+let push: Push | undefined;
 const say = vi.fn();
 const takeBack = vi.fn();
 const noteForm = vi.fn();
 const formStep = { add: vi.fn(), leave: vi.fn() };
 const onOpenLoop = vi.fn();
 const onOpenNewLoop = vi.fn();
+const onOpenView = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers();
   api = createLoopsApiFake();
+  push = undefined;
   HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal(
     'ResizeObserver',
@@ -48,22 +52,28 @@ function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: 
   if (!isShown) return null;
   return (
     <LoopsPage
+      isInSight={true}
+      isSwitched={false}
+      place={place}
       list={loops.list}
       problem={loops.problem}
       onRetry={loops.retry}
       readAgain={loops.readAgain}
+      push={push}
       api={api}
       creditUsd={100}
       isReloading={false}
       hasLoginEnded={hasLoginEnded}
       visit={visit}
       noteForm={noteForm}
+      noteNewLoopForm={noteForm}
       formStep={formStep}
       say={say}
       takeBack={takeBack}
       onLoginEnded={() => {}}
       onOpenLoop={onOpenLoop}
       onOpenNewLoop={onOpenNewLoop}
+      onOpenView={onOpenView}
     />
   );
 }
@@ -128,9 +138,11 @@ test('the parts in their order, each under its heading, and the limit at the foo
     'Limit for all loops',
   ]);
   const links = within(region()).getAllByRole('link');
-  expect(links.map((one) => one.getAttribute('href'))).toEqual(
-    ['1', '2', '6', '3', '4', '5'].map((id) => `/loops/${id}`),
-  );
+  expect(links.map((one) => one.getAttribute('href'))).toEqual([
+    '/reminders',
+    '/loops',
+    ...['1', '2', '6', '3', '4', '5'].map((id) => `/loops/${id}`),
+  ]);
   expect(screen.getAllByRole('list')).toHaveLength(5);
 });
 
@@ -176,6 +188,23 @@ test('a failed read says so over the kept list, and Try again reads again', asyn
   expect(screen.getByRole('link', { name: 'Two' })).toBeDefined();
   // The button went with the notice.
   expect(document.activeElement).toBe(region());
+});
+
+test('no device gets notifications, and the line says what that means for loops', async () => {
+  push = {
+    device: 'off',
+    settings: { devicesOn: 0, hideWords: false },
+    isOffUnasked: false,
+    canBeCounted: false,
+    leaveOff: vi.fn(),
+    turnOn: vi.fn(),
+    turnOff: vi.fn(),
+    turnOffOthers: vi.fn(),
+    setHideWords: vi.fn(),
+  } as unknown as Push;
+  await show([loopRow('3')]);
+  const line = 'No device gets notifications. What loops say shows only here.';
+  expect(screen.getByText(line)).toBeTruthy();
 });
 
 test('a login that ended is told over the list, with the way back in', async () => {
@@ -302,6 +331,26 @@ test.each([
   expect(say).not.toHaveBeenCalled();
   expect(onOpenNewLoop).not.toHaveBeenCalled();
   expect(api.readLoops).toHaveBeenCalledOnce();
+});
+
+test('the row of the views stands over every state of the list', async () => {
+  const views = () => within(region()).getAllByRole('link').slice(0, 2);
+  const rowIsFirst = () =>
+    document
+      .querySelector('.all-memories:not([hidden])')
+      ?.firstElementChild?.contains(views()[0] as Node);
+  api.readLoops.mockReturnValue(new Promise(() => {}));
+  await show();
+  expect(rowIsFirst()).toBe(true);
+  cleanup();
+  await show([]);
+  expect(rowIsFirst()).toBe(true);
+  cleanup();
+  api.readLoops.mockResolvedValue(noConnection);
+  await show();
+  expect(rowIsFirst()).toBe(true);
+  fireEvent.click(views()[0] as HTMLElement);
+  expect(onOpenView).toHaveBeenCalledExactlyOnceWith('reminders');
 });
 
 test('a press on a row notes the place and opens the loop', async () => {

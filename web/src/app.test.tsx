@@ -12475,7 +12475,9 @@ describe('a run', () => {
     expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
     const bar = within(screen.getByRole('banner'));
     expect(bar.queryByRole('button', { name: 'New chat' })).toBeNull();
-    expect(column().queryAllByRole('link', { current: 'page' })).toEqual([]);
+    // No chat is marked as open, as the run is none of the list.
+    const current = column().getAllByRole('link', { current: 'page' });
+    expect(current.map((one) => one.textContent)).toEqual(['Reminders and loops']);
 
     await press(bar.getByRole('button', { name: 'Back to loop' }));
     expect(document.location.pathname).toBe('/loops/3');
@@ -12554,7 +12556,7 @@ describe('the reminders', () => {
   }
 
   function link() {
-    return column().getByRole('link', { name: 'Reminders' });
+    return column().getByRole('link', { name: 'Reminders and loops' });
   }
 
   test('their link opens them in the place of the chat', async () => {
@@ -12563,7 +12565,7 @@ describe('the reminders', () => {
     await press(link());
     expect(document.location.pathname).toBe('/reminders');
     expect(document.activeElement).toBe(region());
-    expect(title()).toBe('Reminders');
+    expect(title()).toBe('Reminders and loops');
     expect(document.title).toBe('Reminders – Gengar');
     expect(within(region()).getByText('Call the electrician')).toBeDefined();
     expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
@@ -13044,7 +13046,7 @@ describe('the notice of reminders that reached no device', () => {
     await waitForButton();
     await press(noticeButton('Show reminders'));
     expect(document.location.pathname).toBe('/reminders');
-    expect(title()).toBe('Reminders');
+    expect(title()).toBe('Reminders and loops');
   });
 
   test('several', async () => {
@@ -13321,6 +13323,287 @@ describe('the loops', () => {
     await press(button('Cancel'));
     await lookAtPage();
     expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the two views of reminders and loops', () => {
+  let worker: EventTarget;
+
+  beforeEach(() => {
+    worker = new EventTarget();
+    // jsdom has none.
+    Object.defineProperty(navigator, 'serviceWorker', { value: worker, configurable: true });
+    remindersApi.readReminders.mockResolvedValue(remindersList([electrician, plants]));
+    loopsApi.readLoops.mockResolvedValue(loopsList([loopRow('3', { name: 'Disk' })]));
+    loopsApi.readLoop.mockResolvedValue(ok(loop('3', { name: 'Disk' })));
+    loopsApi.readRuns.mockResolvedValue(ok({ runs: [runRow('7')], hasMore: false }));
+    loopsApi.readRun.mockResolvedValue(ok(run({ chatId: '40' })));
+  });
+
+  afterEach(() => {
+    // The page lets go of it before it is gone.
+    cleanup();
+    Reflect.deleteProperty(navigator, 'serviceWorker');
+  });
+
+  /** As the worker tells the page of a tap on a notification. */
+  async function tap(address: string) {
+    const data = { type: 'open-reminders', address };
+    await act(async () => void worker.dispatchEvent(new MessageEvent('message', { data })));
+    await settle();
+  }
+
+  async function goBack(to: string) {
+    history.back();
+    await waitFor(() => expect(document.location.pathname).toBe(to));
+    await wait(50);
+  }
+
+  function region(name: 'Reminders' | 'Loops') {
+    return screen.getByRole('group', { name });
+  }
+
+  function view(name: string) {
+    return within(document.querySelector('main') as HTMLElement).getByRole('link', { name });
+  }
+
+  function button(name: string) {
+    return screen.getByRole('button', { name });
+  }
+
+  async function typeNewLoop(name: string) {
+    await waitForButton();
+    await press(button('New loop'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'Look.' } });
+  }
+
+  test('each view is a step of the history, and keeps the focus on its link', async () => {
+    await openPage('/reminders');
+    expect(view('Reminders').getAttribute('aria-current')).toBe('page');
+    view('Loops').focus();
+    await press(view('Loops'));
+    expect(document.location.pathname).toBe('/loops');
+    expect(title()).toBe('Reminders and loops');
+    expect(document.title).toBe('Loops – Gengar');
+    expect(view('Loops').getAttribute('aria-current')).toBe('page');
+    expect(document.activeElement).toBe(view('Loops'));
+    expect(region('Loops').dataset.isSwitched).toBe('true');
+    expect(screen.queryByRole('group', { name: 'Reminders' })).toBeNull();
+
+    await goBack('/reminders');
+    expect(region('Reminders').dataset.isSwitched).toBe('true');
+    expect(document.activeElement).toBe(region('Reminders'));
+  });
+
+  test('a loop and its runs belong to the link in the foot of the chat list', async () => {
+    isDesktop = true;
+    for (const address of ['/loops', '/loops/3', '/loops/3/7']) {
+      await openPage(address);
+      const current = column().getByRole('link', { current: 'page' });
+      expect(current.textContent).toBe('Reminders and loops');
+      cleanup();
+    }
+  });
+
+  test('the part Notifications is one and the same on both, and leads from the line', async () => {
+    installPushBrowser();
+    pushApi.readPush.mockResolvedValue(
+      ok({ publicKey: PUBLIC_KEY, hideWords: false, devicesOn: 0 }),
+    );
+    try {
+      await openPage('/reminders');
+      const words = () => document.querySelector('.reminder-notifications')?.textContent;
+      const onReminders = words();
+      await press(view('Loops'));
+      await waitForButton();
+      expect(words()).toBe(onReminders);
+      const parts = within(region('Loops')).getAllByRole('heading', { level: 2 });
+      expect(parts.at(-1)?.textContent).toBe('Notifications');
+      const sentence = 'No device gets notifications. What loops say shows only here.';
+      expect(within(region('Loops')).getByText(sentence)).toBeDefined();
+      const [inLine, inPart] = screen.getAllByRole('button', { name: 'Turn on notifications' });
+      await press(inLine as HTMLElement);
+      expect(document.activeElement).toBe(inPart);
+    } finally {
+      cleanup();
+      removePushBrowser();
+    }
+  });
+
+  test.each(['/loops/3', '/loops/3/7', '/reminders/3'])(
+    'a tap that leads to %s lays the form of a new loop aside',
+    async (address) => {
+      await openPage('/loops');
+      await typeNewLoop('Heap');
+      await tap(address);
+      expect(document.location.pathname).toBe(address);
+      expect(screen.queryByRole('form')).toBeNull();
+      expect(screen.queryByRole('group', { name: 'Loops' })).toBeNull();
+      expect(document.querySelector('[hidden]')?.contains(document.activeElement)).toBe(false);
+
+      await goBack('/loops');
+      await waitForButton();
+      expect(screen.queryByRole('button', { name: 'New loop' })).toBeNull();
+      await press(button('Go on with the new loop'));
+      const name = screen.getByLabelText<HTMLInputElement>('Name');
+      expect(name.value).toBe('Heap');
+      expect(document.activeElement).toBe(name);
+      await waitForButton();
+      await press(button('Cancel'));
+      expect(document.activeElement).toBe(button('New loop'));
+      // The step back is taken later, and would else lead the next test away.
+      await waitFor(() => expect(history.state).toBeNull());
+    },
+  );
+
+  test('a tap on a notification of a loop lays the form of a reminder aside', async () => {
+    await openPage('/reminders');
+    await waitForButton();
+    await press(button('New reminder'));
+    fireEvent.change(screen.getByLabelText('What'), { target: { value: 'Oil the hinges' } });
+    await tap('/loops/3');
+    expect(screen.queryByRole('form')).toBeNull();
+    await goBack('/reminders');
+    await waitForButton();
+    await press(button('Go on with the new reminder'));
+    expect(screen.getByLabelText<HTMLInputElement>('What').value).toBe('Oil the hinges');
+  });
+
+  test('a form laid aside is at risk of a new login until the chat drops it', async () => {
+    await openPage('/loops');
+    await typeNewLoop('Heap');
+    await tap('/loops/3');
+    loopsApi.readLoop.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('drops');
+
+    await press(backToChat());
+    await goTo('/loops');
+    expect(button('New loop')).toBeDefined();
+    loopsApi.readLoops.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  test('a loop saved while its form is laid aside opens nothing and is in the list', async () => {
+    const answer = holdNext(loopsApi.createLoop);
+    await openPage('/loops');
+    await typeNewLoop('Heap');
+    await waitForButton();
+    await press(button('Start loop'));
+    await tap('/loops/3');
+    const rows = [loopRow('3', { name: 'Disk' }), loopRow('9', { name: 'Heap' })];
+    loopsApi.readLoops.mockResolvedValue(loopsList(rows));
+    const focused = document.activeElement;
+    await answer(ok(loop('9', { name: 'Heap' })));
+    await settle();
+    expect(document.location.pathname).toBe('/loops/3');
+    expect(document.activeElement).toBe(focused);
+    expect(statusLine()).toBe('');
+    await goBack('/loops');
+    expect(button('New loop')).toBeDefined();
+    expect(view('Heap')).toBeDefined();
+  });
+
+  test('a press that is answered while its page is out of sight is told at no other page', async () => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([oven]));
+    await openPage('/reminders');
+    await waitForButton();
+    await press(button('New reminder'));
+    await tap('/reminders/2');
+    await waitForButton();
+    const answer = holdNext(remindersApi.markReminderDone);
+    await press(button('Done, Look at the oven'));
+    await tap('/loops/3');
+    const heard = followStatusLine();
+    const reminder = { ...oven, state: 'done', goneOnWords: 'Thu 7 Jan 2027, 18:04' } as const;
+    await answer(ok({ reminder, wasDoneAlready: false }));
+    await settle();
+    expect(heard).toEqual([]);
+    expect(statusLine()).toBe('');
+  });
+
+  test('what the status line told of a press goes with its page, also where that is kept', async () => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([oven]));
+    await openPage('/reminders');
+    await waitForButton();
+    await press(button('New reminder'));
+    await tap('/reminders/2');
+    await waitForButton();
+    const reminder = { ...oven, state: 'done', goneOnWords: 'Thu 7 Jan 2027, 18:04' } as const;
+    remindersApi.markReminderDone.mockResolvedValue(ok({ reminder, wasDoneAlready: false }));
+    await press(button('Done, Look at the oven'));
+    expect(statusLine()).toBe('Done: Look at the oven');
+    await tap('/loops/3');
+    expect(statusLine()).toBe('');
+  });
+
+  test('a loop saved while its form is laid aside over the list stands there at once', async () => {
+    const answer = holdNext(loopsApi.createLoop);
+    await openPage('/loops');
+    await typeNewLoop('Heap');
+    await waitForButton();
+    await press(button('Start loop'));
+    await tap('/loops');
+    expect(button('Go on with the new loop')).toBeDefined();
+    const rows = [loopRow('3', { name: 'Disk' }), loopRow('9', { name: 'Heap' })];
+    loopsApi.readLoops.mockResolvedValue(loopsList(rows));
+    await answer(ok(loop('9', { name: 'Heap' })));
+    await settle();
+    expect(document.location.pathname).toBe('/loops');
+    expect(view('Heap')).toBeDefined();
+    expect(button('New loop')).toBeDefined();
+    expect(statusLine()).toBe('Loop started: Heap');
+  });
+
+  test('a step to either list reads anew how notifications stand', async () => {
+    await openPage('/chats/1');
+    for (const address of ['/reminders', '/loops']) {
+      const readsBefore = pushApi.readPush.mock.calls.length;
+      await goTo(address);
+      await settle();
+      expect(pushApi.readPush).toHaveBeenCalledTimes(readsBefore + 1);
+    }
+  });
+
+  test('a form that is left by another step than a tap is dropped', async () => {
+    await openPage('/loops');
+    await typeNewLoop('Heap');
+    await goTo('/reminders');
+    await press(view('Loops'));
+    expect(button('New loop')).toBeDefined();
+    expect(screen.queryByRole('form')).toBeNull();
+  });
+
+  test('the words of an ended login follow the limit for all loops', async () => {
+    await openPage('/loops');
+    await waitForButton();
+    await press(button('Change'));
+    loopsApi.readLoops.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    const words = () => within(region('Loops')).getByRole('alert').textContent;
+    expect(words()).toContain('Logging in here drops');
+    await waitForButton();
+    await press(button('Cancel'));
+    expect(words()).toBe('Your login has ended.');
+    await waitForButton();
+    await press(button('Change'));
+    expect(words()).toContain('Logging in here drops');
+    await act(async () => void fireEvent.keyDown(screen.getByRole('form'), { key: 'Escape' }));
+    expect(words()).toBe('Your login has ended.');
+  });
+
+  test('Back to chat from the page of a loop that a run led to opens the chat', async () => {
+    await openPage('/chats/1');
+    await tap('/loops/3/7');
+    expect(title()).toBe('Disk');
+    await press(button('Back to loop'));
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/chats/1');
+    expect(title()).toBe('Repot the fern');
+    expect(localStorage.getItem('gengar.lastChat')).toBe('1');
   });
 });
 

@@ -2,6 +2,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { beforeEach, expect, test, vi } from 'vitest';
+import {
+  type LoopToTell,
+  notificationForLoop,
+  type TellKind,
+} from '../../server/src/loop-notification.ts';
 
 const ORIGIN = 'https://gengar.example';
 const script = readFileSync(join(import.meta.dirname, '../public/service-worker.js'), 'utf8');
@@ -161,6 +166,64 @@ test.each([
   expect(openWindow.mock.calls).toEqual([[opened]]);
   expect(notification.close).toHaveBeenCalledOnce();
   expect(fetchAnswer).not.toHaveBeenCalled();
+});
+
+// Each as the server sends it, by the kind of what a loop tells.
+const OF_LOOP: LoopToTell = {
+  id: '3',
+  name: 'Free disk space',
+  runId: '9',
+  words: 'The disk is 91 % full.',
+  lastDay: '2027-01-31',
+  stateLine: 'At its limit of $5.00. Goes on Mon 1 Feb 2027.',
+  madeBesideOtherText: false,
+};
+
+test.each<[TellKind, string]>([
+  ['said', '/loops/3/9'],
+  ['waits', '/loops/3/9'],
+  ['limit', '/loops/3'],
+  ['ended', '/loops/3'],
+  ['paused', '/loops/3'],
+])("a loop's tap: %s", async (kind, address) => {
+  const sent = notificationForLoop(kind, OF_LOOP, { hideWords: false }, ORIGIN);
+  await pushText(sent.payload);
+  const notification = shownLast();
+  expect(notification.title).toContain('Free disk space');
+  expect(notification).not.toHaveProperty('actions');
+  await pressOn(notification);
+  expect(openWindow.mock.calls).toEqual([[address]]);
+
+  // With Gengar open the page is told, comes to the front and loads nothing anew.
+  openWindow.mockClear();
+  const page = { postMessage: vi.fn(), focus: vi.fn(async () => {}) };
+  matchAll.mockResolvedValue([page]);
+  await pressOn(notification);
+  expect(page.postMessage.mock.calls).toEqual([[{ type: 'open-reminders', address }]]);
+  expect(page.focus).toHaveBeenCalledOnce();
+  expect(openWindow).not.toHaveBeenCalled();
+  expect(fetchAnswer).not.toHaveBeenCalled();
+});
+
+test('the list of loops can be opened as well', async () => {
+  await push({ ...DUE, navigate: `${ORIGIN}/loops` });
+  await pressOn(shownLast());
+  expect(openWindow).toHaveBeenCalledWith('/loops');
+});
+
+test.each([
+  '/loops/3/9/1',
+  '/loops/3/',
+  '/loops/x',
+  '/loops/3/x',
+  '/loops-of-others',
+  '/loops/../api/loops/3',
+  `/loops/${'1'.repeat(19)}`,
+  '/reminders/3/9',
+])('an unknown address leads to the reminders: %s', async (path) => {
+  await push({ ...DUE, navigate: `${ORIGIN}${path}` });
+  await pressOn(shownLast());
+  expect(openWindow.mock.calls).toEqual([['/reminders']]);
 });
 
 test('a tap tells the page that is open, and opens no other', async () => {

@@ -37,9 +37,11 @@ export function useArrival({ regionRef, place, markedId, list, isAnswered }: Arr
 /** Right under the bar, or under what stays in sight there: a notice, and the way to a laid aside form. */
 function bringToTop(row: HTMLElement, region: HTMLElement) {
   let roomOver = 0;
-  for (const part of region.querySelectorAll('.all-memories-notice, .reminders-page-row')) {
-    if (getComputedStyle(part).position === 'sticky')
+  const parts = '.all-memories-notice, .page-views-row, .page-views-new';
+  for (const part of region.querySelectorAll(parts)) {
+    if (getComputedStyle(part).position === 'sticky') {
       roomOver += part.getBoundingClientRect().height;
+    }
   }
   // The page keys keep the room that the stylesheet gives them.
   region.style.scrollPaddingTop = `${roomOver}px`;

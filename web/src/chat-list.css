@@ -283,12 +283,13 @@
   display: block;
   width: 100%;
   min-height: 44px;
-  padding: 0 var(--space-12);
+  padding: 0 var(--space-12) 1px; /* what the letters of some fonts need in close lines */
   border: 0;
   border-radius: var(--radius-8);
   background: transparent;
   color: var(--color-text);
   font: var(--font-body);
+  line-height: 1.25; /* under large text a name takes two lines, and the chats need the room */
   text-align: left;
   cursor: pointer;
   transition: background-color var(--motion-instant);
@@ -320,7 +321,8 @@
   display: flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 var(--space-12);
+  padding: 0 var(--space-12) 1px;
+  line-height: 1.25;
   visibility: hidden;
   content: "Run the first meeting again";
 }

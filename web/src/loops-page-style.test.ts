@@ -10,9 +10,7 @@ function read(name: string) {
 }
 
 test('the row over the list puts New loop at its right end', () => {
-  expect(read('loops-page.css')).toMatch(
-    /\.loops-page-row > \.loops-page-new \{ margin-left: auto;/,
-  );
+  expect(read('page-views-row.css')).toMatch(/\.page-views-new \{[^}]*margin-left: auto;/);
 });
 
 test('a name and the last result are cut after three lines', () => {

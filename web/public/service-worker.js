@@ -1,10 +1,13 @@
-// Shows the notifications of the reminders and takes the presses on them, also while no page is open.
+// Shows the notifications of the reminders and the loops, and takes the presses on them, also while no
+// page is open.
 // The browser gets this file as it stands here. It keeps nothing and answers no request of the page.
 // It can stay on a phone for weeks, so it ignores what it does not know of a push. It logs nothing,
 // since a notification has the words of the owner.
 
 const ICON = '/icon-192.png';
 const REMINDERS = '/reminders';
+// The list of reminders or one of them, and the list of loops, one of them or one run of it.
+const OPENED = /^\/(reminders(\/[0-9]{1,18})?|loops(\/[0-9]{1,18}){0,2})$/;
 const LONGEST_WAIT_MILLISECONDS = 20_000; // as for a request of the page
 
 // By the last part of the address that takes each press.
@@ -126,7 +129,7 @@ async function outcomeOfPress(reminderId, action, dueAt) {
   }
 }
 
-/** A page that is open shows the reminder itself, since loading anew would drop what is typed there. */
+/** A page that is open shows the place itself, since loading anew would drop what is typed there. */
 async function openFrom(notification) {
   notification.close();
   const address = ownAddress(notification.data?.navigate);
@@ -140,12 +143,11 @@ async function openFrom(notification) {
   await lastUsed.focus();
 }
 
-/** The path alone. Anything but an address of the reminders leads to their list. */
+/** The path alone. Any address that it does not know leads to the reminders. */
 function ownAddress(navigate) {
   try {
     const { origin, pathname } = new URL(navigate);
-    const isReminders = /^\/reminders(\/[0-9]{1,18})?$/.test(pathname);
-    return origin === self.location.origin && isReminders ? pathname : REMINDERS;
+    return origin === self.location.origin && OPENED.test(pathname) ? pathname : REMINDERS;
   } catch {
     // `new URL` throws for what is no address.
     return REMINDERS;

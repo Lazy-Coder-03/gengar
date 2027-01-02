@@ -46,7 +46,7 @@ test('the page says once whose time its times are, over its parts', () => {
 
 test('empty: one sentence, and under it the way to the first one', () => {
   render(page({ list: none }));
-  expect(region().textContent).toBe('No reminders yet.New reminder');
+  expect(region().textContent).toBe('RemindersLoopsNo reminders yet.New reminder');
   expect(screen.getAllByRole('button')).toHaveLength(1);
 });
 
@@ -56,9 +56,31 @@ test('a list with only ended reminders is not empty', () => {
   expect(screen.getByRole('listitem')).toBeDefined();
 });
 
-test('while the first read is under way the place of the list is empty', () => {
+test('while the first read is under way only the row stands there', () => {
   render(page());
-  expect(region().textContent).toBe('');
+  expect(region().textContent).toBe('RemindersLoopsNew reminder');
+});
+
+test('the row of the views comes first, also over the notice of a failed read', () => {
+  const onOpenView = vi.fn();
+  render(page({ list: one, problem: 'failed', onOpenView }));
+  const reminders = screen.getByRole('link', { name: 'Reminders' });
+  expect(reminders.getAttribute('aria-current')).toBe('page');
+  expect(region().querySelector('.all-memories')?.firstElementChild?.contains(reminders)).toBe(
+    true,
+  );
+  fireEvent.click(screen.getByRole('link', { name: 'Loops' }));
+  expect(onOpenView).toHaveBeenCalledExactlyOnceWith('loops');
+});
+
+test('out of sight it shows nothing, and takes no focus', () => {
+  const { rerender } = render(page({ list: one }));
+  region().blur();
+  rerender(page({ list: one, isInSight: false }));
+  rerender(page({ list: none, problem: 'failed', isInSight: false }));
+  expect(screen.queryByRole('group')).toBeNull();
+  expect(screen.queryByText('Call the electrician')).toBeNull();
+  expect(document.activeElement).toBe(document.body);
 });
 
 test('a failed read keeps the list, and Try again reads it anew', () => {
@@ -74,7 +96,7 @@ test('a failed read keeps the list, and Try again reads it anew', () => {
 
 test('a first read that failed says so, and not that there is no reminder', () => {
   render(page({ problem: 'failed' }));
-  expect(region().textContent).toBe(`${FAILED}Try again`);
+  expect(region().textContent).toBe(`RemindersLoopsNew reminder${FAILED}Try again`);
 });
 
 test('login ended: the way back in, over the list', () => {

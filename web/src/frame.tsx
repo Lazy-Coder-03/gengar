@@ -9,13 +9,12 @@ type FrameProps = {
   isNewChat: boolean;
   // Given at an address of the memories, which stand in the place of the chat, without its ledge.
   memories?: MemoriesPlace;
-  // The same for the reminders.
-  isAtReminders?: boolean;
   // Any other page in the place of the chat. The browser's title and the skip link say its name, so
-  // no text of the owner belongs there. Its heading is cut where it does not fit.
+  // no text of the owner belongs there.
   page?: {
     name: string;
     heading: string;
+    isNamedByOwner?: boolean; // the heading, which is then cut where it does not fit
     backButton?: ReactNode; // in the place of Back to chat
   };
   announcement: string;
@@ -47,15 +46,16 @@ function ChatListGlyph() {
 
 /** What scrolls under the bar on the pages that stand in the place of the chat. */
 function scrolledPageIn(main: HTMLElement | null) {
-  return main?.querySelector<HTMLElement>('.memories-page, .message-list');
+  // One that is kept for a form that was laid aside can stand unseen beside it.
+  return main?.querySelector<HTMLElement>('.memories-page:not([hidden]), .message-list');
 }
 
 export function Frame(props: FrameProps) {
   const { title, isNewChat, memories, page, announcement, chatListColumn, ledge, children } = props;
   // Of the page that stands in the place of the chat.
-  let pageName = page?.name;
-  if (memories) pageName = 'Memories';
-  else if (props.isAtReminders) pageName = 'Reminders';
+  const pageName = memories ? 'Memories' : page?.name;
+  // The names of chats and loops are the owner's and can be long. Any other title is the page's own.
+  const isOwnTitle = pageName !== undefined && !page?.isNamedByOwner;
   const mainRef = useRef<HTMLElement>(null);
   const ledgeRef = useRef<HTMLDivElement>(null);
   const wentBackAt = useRef(Number.NEGATIVE_INFINITY);
@@ -119,7 +119,7 @@ export function Frame(props: FrameProps) {
       <div className="frame-column">{chatListColumn}</div>
       <div className="frame-pane">
         <header className="frame-bar">
-          <div className="frame-bar-contents" data-shows={pageName && !page ? 'memories' : 'chat'}>
+          <div className="frame-bar-contents" data-title={isOwnTitle ? 'whole' : 'cut'}>
             <button
               type="button"
               className="frame-open-chat-list"
@@ -129,8 +129,8 @@ export function Frame(props: FrameProps) {
               <ChatListGlyph />
             </button>
             <h1 className="frame-title">
-              {/* A page names what the owner named, which a browser must not translate. */}
-              <bdi translate={page ? 'no' : undefined}>{heading}</bdi>
+              {/* A browser must not translate what the owner named. */}
+              <bdi translate={page?.isNamedByOwner ? 'no' : undefined}>{heading}</bdi>
             </h1>
             {!pageName && props.menuButton}
             {!pageName && !isNewChat && (

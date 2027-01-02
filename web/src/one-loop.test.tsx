@@ -252,6 +252,44 @@ test('a loop that runs is read every 5 seconds, and not while the page is hidden
   expect(api.readLoop).toHaveBeenCalledTimes(1);
 });
 
+test('a loop that is due is read every 5 seconds until its run shows, for a minute at most', async () => {
+  const readsIn = async (milliseconds: number) => {
+    const before = api.readLoop.mock.calls.length;
+    // In steps, since what a timer changes is drawn only at the end of each.
+    for (let passed = 0; passed < milliseconds; passed += 1_000) await later(1_000);
+    return api.readLoop.mock.calls.length - before;
+  };
+  api.readLoop.mockResolvedValue(ok(loop('3', { state: 'due' })));
+  await open();
+  expect(await readsIn(20_000)).toBe(4);
+  // Its run came and went between two reads.
+  api.readLoop.mockResolvedValue(ok(loop('3', { state: 'coming_up' })));
+  expect(await readsIn(5_000)).toBe(1);
+  expect(await readsIn(55_000)).toBe(0);
+
+  // Due anew, with another run that holds the place or a server that starts none.
+  api.readLoop.mockResolvedValue(ok(loop('3', { state: 'due' })));
+  expect(await readsIn(5_000)).toBe(1);
+  expect(await readsIn(59_000)).toBe(11);
+  expect(await readsIn(600_000)).toBe(10);
+  // A look reads once, and does not begin anew.
+  act(() => void window.dispatchEvent(new Event('focus')));
+  await later(0);
+  expect(await readsIn(50_000)).toBeLessThanOrEqual(1);
+  api.readLoop.mockResolvedValue(ok(loop('3', { state: 'running', runningRunId: '9' })));
+  await later(60_000);
+  expect(await readsIn(20_000)).toBe(4);
+});
+
+test('a loop that is due is not read while the page is hidden', async () => {
+  api.readLoop.mockResolvedValue(ok(loop('3', { state: 'due' })));
+  await open();
+  isHidden = true;
+  const before = api.readLoop.mock.calls.length;
+  await later(300_000);
+  expect(api.readLoop).toHaveBeenCalledTimes(before);
+});
+
 test('an answer slower than the wait between reads still counts', async () => {
   const slow = (value: Loop) =>
     new Promise<Answer<Loop>>((resolve) => setTimeout(() => resolve(ok(value)), 8_000));

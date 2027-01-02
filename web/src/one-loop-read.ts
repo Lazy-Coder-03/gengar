@@ -6,7 +6,10 @@ import type { Answer, Failure } from './types.ts';
 // The server's own sentence.
 const GONE_SENTENCE = 'This loop does not exist.';
 const MILLISECONDS_BETWEEN_READS = 60_000;
-const MILLISECONDS_BETWEEN_READS_WHILE_IT_RUNS = 5_000;
+const MILLISECONDS_BETWEEN_READS_WHILE_IT_CHANGES = 5_000;
+// The server looks for loops that are due every 15 seconds. One that has not started after four such
+// looks waits for something longer, such as the run of another loop.
+const MILLISECONDS_UNTIL_IT_IS_DUE_FOR_LONG = 60_000;
 
 type LoopRead = {
   loop?: Loop; // stays when a later read fails
@@ -17,7 +20,7 @@ type LoopRead = {
 
 /**
  * One loop and its runs: read on arrival, at each look, and once a minute while the page is in front,
- * or every 5 seconds while it runs. After the page was left an answer changes nothing.
+ * or every 5 seconds while it runs and in the first minute that it is due. After the page was left an answer changes nothing.
  */
 export function useOneLoop(
   api: LoopsApi,
@@ -63,9 +66,10 @@ export function useOneLoop(
     problem === 'gone' ||
     problem === 'login-ended' ||
     runsProblem === 'login-ended';
+  const startsSoon = useStartsSoon(loop?.state === 'due');
   const wait =
-    loop?.state === 'running'
-      ? MILLISECONDS_BETWEEN_READS_WHILE_IT_RUNS
+    loop?.state === 'running' || startsSoon
+      ? MILLISECONDS_BETWEEN_READS_WHILE_IT_CHANGES
       : MILLISECONDS_BETWEEN_READS;
   useEffect(() => {
     if (isOver) return;
@@ -91,6 +95,20 @@ export function useOneLoop(
 
   const older = useOlderRuns(api, loopId, read.runs, setRead, loginEndedRef);
   return { ...read, retry, noteChanged, readAgain: readBoth, ...older };
+}
+
+/** Whether the run of a loop that is due can be expected to start from one moment to the next. */
+function useStartsSoon(isDue: boolean): boolean {
+  const [isDueForLong, setIsDueForLong] = useState(false);
+  useEffect(() => {
+    if (!isDue) return;
+    const timer = setTimeout(() => setIsDueForLong(true), MILLISECONDS_UNTIL_IT_IS_DUE_FOR_LONG);
+    return () => {
+      clearTimeout(timer);
+      setIsDueForLong(false);
+    };
+  }, [isDue]);
+  return isDue && !isDueForLong;
 }
 
 /** The runs before the last one that is shown, asked for by a press. */

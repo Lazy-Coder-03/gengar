@@ -49,7 +49,8 @@ export type ChatListProps = {
   openChatId?: string;
   // The page shows all memories or one of them.
   isAtMemories: boolean;
-  isAtReminders: boolean;
+  // The same for the reminders, all loops, one loop or one of its runs.
+  isAtRemindersOrLoops: boolean;
   // What a press on the row of the first meeting does. Missing until the server has said it.
   meetingWords?: string;
   isMeetingStarting: boolean;
@@ -257,10 +258,10 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
         <a
           className="chat-list-foot-row chat-list-page-link"
           href="/reminders"
-          aria-current={props.isAtReminders ? 'page' : undefined}
+          aria-current={props.isAtRemindersOrLoops ? 'page' : undefined}
           onClick={(event) => openHere(event, props.onOpenReminders)}
         >
-          Reminders
+          Reminders and loops
         </a>
         <a
           className="chat-list-foot-row chat-list-page-link"

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { test } from './page-test.ts';
+import { answerNoMemories, test } from './page-test.ts';
 
 // The small browser that Playwright takes without a window shows no notification, and the whole one,
 // which is installed with it, does. It shows them itself, and not on the desktop of who runs this.
@@ -26,6 +26,42 @@ const COMING = {
   snoozeLengths: [],
   goneOnWords: null,
   madeBesideOtherText: false,
+};
+
+const MESSAGE = {
+  error: null,
+  lastEventNumber: null,
+  sendId: null,
+  createdAt: '2027-01-01T03:30:00.000Z',
+  files: [],
+  toolCalls: [],
+  commands: [] as object[],
+  status: null as string | null,
+  model: null,
+  effort: null,
+  costUsd: null,
+  usage: null,
+  contextUse: null,
+};
+const COMMAND = {
+  id: '5',
+  replyId: '2',
+  askedByToolCallId: null,
+  command: 'rm old-photos.zip',
+  timeout: null,
+  status: 'waiting',
+  isSudo: false,
+  protectedService: null,
+  waitsBecause: 'delete',
+  warning: null,
+  cannotRunMessage: null,
+  canAlwaysAllow: true,
+  isAlwaysAllowed: false,
+  explanation: 'It deletes one file. That cannot be undone.',
+  usedByToolCallId: null,
+  loopClosed: null,
+  createdAt: MESSAGE.createdAt,
+  decidedAt: null,
 };
 
 /** Answers for the server, which has 40, of which the last is far out of sight. */
@@ -136,6 +172,41 @@ test('a tap shows the row in the open page, and what is typed in the chat stays'
   const row = region(page).getByRole('listitem').filter({ hasText: 'Bill 30.' });
   await expect(row).toBeFocused();
   await expect(row).toBeInViewport({ ratio: 1 });
+  await page.goBack();
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'How often does a fern need water?',
+  );
+  expect(await page.evaluate(() => Reflect.get(window, 'isLoadedOnce'))).toBe(true);
+});
+
+test("a loop's tap shows the run at its command, and what is typed in the chat stays", async ({
+  page,
+}) => {
+  const loop = { id: '3', name: 'Free disk space', state: 'waiting' };
+  const run = {
+    chatId: '999999',
+    markerLine: 'Run of Fri 1 Jan 2027, 09:00',
+    state: 'waiting',
+    result: null,
+    statusLine: null,
+    costLine: null,
+  };
+  const messages = [
+    { ...MESSAGE, id: '1', role: 'user', text: 'Look at every disk.' },
+    { ...MESSAGE, id: '2', role: 'assistant', text: '', status: 'done', commands: [COMMAND] },
+  ];
+  await page.route('**/api/loops/3', (route) => route.fulfill({ json: { loop } }));
+  await page.route('**/api/loops/3/runs/9', (route) => route.fulfill({ json: run }));
+  await answerNoMemories(page, `/chats/${run.chatId}`);
+  await page.route(`**/api/chats/${run.chatId}`, (route) => route.fulfill({ json: { messages } }));
+  await openWithWorker(page, '/');
+  await page.evaluate(() => Reflect.set(window, 'isLoadedOnce', true));
+  await page.getByRole('textbox', { name: 'Message' }).fill('How often does a fern need water?');
+  await tap(page, '/loops/3/9');
+  await expect(page).toHaveURL(/\/loops\/3\/9$/);
+  const card = page.getByRole('group', { name: 'This loop wants to run a command' });
+  await expect(card).toBeFocused();
+  await expect(card).toBeInViewport();
   await page.goBack();
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue(
     'How often does a fern need water?',
