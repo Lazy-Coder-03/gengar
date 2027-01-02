@@ -1,0 +1,75 @@
+/* Its parts have the build of the reminder form, and the buttons that of the correction of a memory. */
+.loop-form,
+.loop-form-fade {
+  animation: loop-form-fade var(--motion-feedback);
+}
+
+/* At its full height at once. */
+@keyframes loop-form-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The fields that come and go with the choice under When. */
+.loop-form-when {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+
+.loop-form-when > .reminder-form-hint {
+  margin-top: 0;
+}
+
+/* The field and an unseen copy of its text share one cell, so the copy's height is the field's. */
+.loop-form-grow {
+  display: grid;
+}
+
+/* From 4 lines to 40 % of the page, which is as high as a keyboard leaves it. */
+.loop-form-task,
+.loop-form-grow::after {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: calc(6rem + 2 * var(--space-12));
+  max-height: max(6rem + 2 * var(--space-12), 40cqh);
+  padding: calc(var(--space-12) - 1px) var(--space-12);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-8);
+  font: var(--font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.loop-form-grow::after {
+  /* The space gives a new last line its height. */
+  content: attr(data-text) " ";
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.loop-form-task {
+  width: 100%;
+  margin: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  resize: none;
+}
+
+/* Apart from the name, so that neither reads as a part of the other. */
+.reminder-form-hint > .loop-form-stored-task {
+  margin-top: var(--space-8);
+}
+
+/* The text's own box clips it, so that marks stacked on a letter cover none of the lines around it. */
+.loop-form-stored-task > .memory-text {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.reminder-form > .loop-form-heading {
+  margin: var(--space-8) 0 0;
+  font: var(--font-body);
+  font-weight: 700;
+}
