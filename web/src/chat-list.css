@@ -283,7 +283,7 @@
   display: block;
   width: 100%;
   min-height: 44px;
-  padding: 0 var(--space-12);
+  padding: 0 var(--space-12) 1px; /* what the letters of some fonts need in close lines */
   border: 0;
   border-radius: var(--radius-8);
   background: transparent;
@@ -321,7 +321,7 @@
   display: flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 var(--space-12);
+  padding: 0 var(--space-12) 1px;
   line-height: 1.25;
   visibility: hidden;
   content: "Run the first meeting again";
