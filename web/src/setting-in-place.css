@@ -1,0 +1,25 @@
+/* The fields have the build of the reminder form, and the buttons that of the correction of a
+   memory. */
+.setting-in-place-sentence {
+  margin: 0 0 var(--space-8);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.setting-in-place-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+/* At its full height at once. */
+.setting-in-place-form {
+  margin-top: var(--space-16);
+  animation: setting-in-place-fade var(--motion-feedback);
+}
+
+@keyframes setting-in-place-fade {
+  from {
+    opacity: 0;
+  }
+}
