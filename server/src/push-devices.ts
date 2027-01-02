@@ -155,7 +155,7 @@ function whyWrongQuietHours({ from, to }: QuietHours): string | undefined {
   if (!TIME_OF_DAY.test(from) || !TIME_OF_DAY.test(to)) {
     return 'This time does not exist. A time is written as 09:00.';
   }
-  return from === to ? 'From and To are the same. Turn quiet hours off instead.' : undefined;
+  return from === to ? 'From and To are the same. Choose two different times.' : undefined;
 }
 
 function notPossible(sentence: string): DeviceRefusal {

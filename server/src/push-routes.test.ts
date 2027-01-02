@@ -27,7 +27,7 @@ const NOT_AN_ENDPOINT =
 const NOT_A_CHOICE = 'The choice must be { hideWords }: true or false';
 const NOT_QUIET_HOURS =
   'Quiet hours must be { from, to }: times of day such as 22:00 and 07:00, or { off: true }';
-const SAME_TIMES = 'From and To are the same. Turn quiet hours off instead.';
+const SAME_TIMES = 'From and To are the same. Choose two different times.';
 const NO_SUCH_TIME = 'This time does not exist. A time is written as 09:00.';
 const AT_FIRST = { from: '22:00', to: '07:00' };
 const WRONG_ADDRESS = 'Not turned on: the address of this device is not one of a push service.';

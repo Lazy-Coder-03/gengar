@@ -29,7 +29,9 @@ export function AllLoopsLimit(props: AllLoopsLimitProps) {
         fields={(isSaving) => (
           <LimitField first={all.limitUsd} creditUsd={creditUsd} isSaving={isSaving} />
         )}
+        lastRead={all}
         save={(values) => api.setLimitForAll(Number(values.get('usd')))}
+        showsSaved={(values) => Number(values.get('usd')) === all.limitUsd}
       />
     </>
   );
