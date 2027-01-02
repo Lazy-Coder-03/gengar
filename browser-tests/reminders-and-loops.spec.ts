@@ -375,6 +375,27 @@ for (const size of WIDTHS) {
   });
 }
 
+for (const [name, address, newButton] of [
+  ['Reminders', '/reminders', 'New reminder'],
+  ['Loops', '/loops', 'New loop'],
+] as const) {
+  test(`${name} start at their top after a form was laid aside`, async ({ page }) => {
+    await answer(page, 30);
+    await open(page, address, { width: 390, height: 664, textSize: '200%' });
+    await button(page, newButton).click();
+    const scroller = region(page, name);
+    await scroller.getByRole('textbox').first().fill('Count the leeks');
+    await scroller.evaluate((one) => void one.scrollTo(0, one.scrollHeight));
+    expect(await scroller.evaluate((one) => one.scrollTop)).toBeGreaterThan(100);
+    await page.getByRole('button', { name: 'Back to chat' }).click();
+    await expect(scroller).toBeHidden();
+
+    await page.goBack();
+    await expect(view(page, name)).toBeInViewport({ ratio: 1 });
+    expect(await scroller.evaluate((one) => one.scrollTop)).toBe(0);
+  });
+}
+
 test('back and forward', async ({ page }) => {
   await answer(page);
   await open(page, '/reminders', WIDTHS[0] as Width);
