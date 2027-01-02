@@ -6,9 +6,11 @@ import { createLoopsApiFake, loop, loopRow, loopsList } from './loops-api-fake.t
 import { LoopsPage, type LoopsVisit } from './loops-page.tsx';
 import type { LoopRow } from './loops-types.ts';
 import { loginEnded, noConnection } from './memories-api-fake.ts';
+import type { Push } from './push-device-state.ts';
 import { useLoops } from './use-loops.ts';
 
 let api: ReturnType<typeof createLoopsApiFake>;
+let push: Push | undefined;
 const say = vi.fn();
 const takeBack = vi.fn();
 const noteForm = vi.fn();
@@ -20,6 +22,7 @@ const onOpenView = vi.fn();
 beforeEach(() => {
   vi.useFakeTimers();
   api = createLoopsApiFake();
+  push = undefined;
   HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal(
     'ResizeObserver',
@@ -56,6 +59,7 @@ function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: 
       problem={loops.problem}
       onRetry={loops.retry}
       readAgain={loops.readAgain}
+      push={push}
       api={api}
       creditUsd={100}
       isReloading={false}
@@ -184,6 +188,23 @@ test('a failed read says so over the kept list, and Try again reads again', asyn
   expect(screen.getByRole('link', { name: 'Two' })).toBeDefined();
   // The button went with the notice.
   expect(document.activeElement).toBe(region());
+});
+
+test('no device gets notifications, and the line says what that means for loops', async () => {
+  push = {
+    device: 'off',
+    settings: { devicesOn: 0, hideWords: false },
+    isOffUnasked: false,
+    canBeCounted: false,
+    leaveOff: vi.fn(),
+    turnOn: vi.fn(),
+    turnOff: vi.fn(),
+    turnOffOthers: vi.fn(),
+    setHideWords: vi.fn(),
+  } as unknown as Push;
+  await show([loopRow('3')]);
+  const line = 'No device gets notifications. What loops say shows only here.';
+  expect(screen.getByText(line)).toBeTruthy();
 });
 
 test('a login that ended is told over the list, with the way back in', async () => {
