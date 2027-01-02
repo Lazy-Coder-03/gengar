@@ -27,6 +27,8 @@ import { TIME_ZONE } from './reminders.ts';
 
 const RUNS_AT_ONCE = 100;
 const KEPT_MILLISECONDS = 7 * 24 * 60 * 60_000;
+// Four looks of the schedule. Later than that something else keeps the loop from starting.
+const STARTS_SOON_MILLISECONDS = 60_000;
 const LESS_THAN_A_CENT_USD = 0.001;
 /** The parts of the list, in the order of the page. */
 const PARTS = ['for_you', 'coming_up', 'paused', 'ended', 'deleted'] as const;
@@ -39,9 +41,10 @@ export type LoopRow = {
   state: ShownState['state'];
   pauseReason: Loop['pauseReason'];
   stateLine: string;
-  /** Under the state of a paused loop whose command waits. */
+  /** Under the state of a paused loop whose run waits or goes on. */
   pausedLine: string | null;
-  lastLine: string;
+  /** Null while the first run waits or goes on. */
+  lastLine: string | null;
   costLine: string;
   waitingRunId: string | null;
   runningRunId: string | null;
@@ -58,6 +61,7 @@ export type LoopsList = {
 
 export type OneLoop = LoopRow &
   LoopWish & {
+    monthUsedUsd: number;
     version: number;
     madeBesideOtherText: boolean;
     whenLine: string;
@@ -402,6 +406,7 @@ export function createLoopViews({
           when,
           model: loop.model,
           monthLimitUsd: loop.monthLimitUsd,
+          monthUsedUsd: Number(loop.monthUsd),
           lastDay: loop.lastDay,
           version: loop.version,
           madeBesideOtherText: loop.madeBesideOtherText,
@@ -527,6 +532,7 @@ function rowOf(loop: StoredLoop, shown: ShownState, runs: Map<string, StoredRun>
   const lastRun = lastRunId === null ? undefined : runs.get(lastRunId);
   const lastEnd = lastRun && endOf(lastRun);
   const isOver = state === 'deleted' || state === 'ended';
+  const isUnderWay = state === 'waiting' || state === 'running';
   return {
     id,
     name,
@@ -534,8 +540,8 @@ function rowOf(loop: StoredLoop, shown: ShownState, runs: Map<string, StoredRun>
     state,
     pauseReason,
     stateLine: stateInWords(shown, timeZone),
-    pausedLine: state === 'waiting' && pauseReason !== null ? pausedInWords(pauseReason) : null,
-    lastLine: lastResultInWords(lastEnd, timeZone),
+    pausedLine: isUnderWay && pauseReason !== null ? pausedInWords(pauseReason) : null,
+    lastLine: isUnderWay && !lastEnd ? null : lastResultInWords(lastEnd, timeZone),
     costLine: isOver
       ? `${sumInWords(Number(loop.totalUsd))} in all`
       : `${monthLineOf(loop)} this month`,
@@ -575,7 +581,10 @@ function shownStateOf(loop: StoredLoop, month: SharedMonth, now: Date): ShownSta
     const goesOnAt = hasNoMoreRuns || isAfterLastDay(month.goesOnAt) ? null : month.goesOnAt;
     return { state: 'at_limit', limit, limitUsd, goesOnAt, lastDay };
   }
-  if (nextRunAt <= now) return { state: 'due', since: nextRunAt, isHeldUp: month.isHeldUp };
+  if (nextRunAt <= now) {
+    const startsSoon = now.getTime() - nextRunAt.getTime() < STARTS_SOON_MILLISECONDS;
+    return { state: 'due', since: nextRunAt, isHeldUp: month.isHeldUp, startsSoon };
+  }
   return { state: 'coming_up', nextRunAt: hasNoMoreRuns ? null : nextRunAt, lastDay };
 }
 

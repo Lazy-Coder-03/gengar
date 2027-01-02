@@ -212,3 +212,37 @@ test('a late answer is dropped, after the page left', async () => {
   });
   expect(onLoginEnded).not.toHaveBeenCalled();
 });
+
+const due = (id: string) => loopRow(id, { state: 'due' });
+
+/** In steps, since what a timer changes is drawn only at the end of each. */
+async function readsIn(seconds: number) {
+  const before = api.readLoops.mock.calls.length;
+  for (let passed = 0; passed < seconds; passed += 1) await wait(1_000);
+  return api.readLoops.mock.calls.length - before;
+}
+
+test.each<[string, LoopsPlace]>([
+  ['at the list', {}],
+  ['at the loop that is due', { loopId: '3' }],
+])('5 s in the first minute that one is due, %s', async (_, place) => {
+  api.readLoops.mockResolvedValue(loopsList([coming, due('3')]));
+  await arrive(place);
+  expect(await readsIn(59)).toBe(11);
+  expect(await readsIn(600)).toBe(10);
+  // Another one that becomes due has a minute of its own.
+  api.readLoops.mockResolvedValue(loopsList([coming, due('3'), due('4')]));
+  await look();
+  // Out of sight it changes nothing: the one read is that of the minute.
+  expect(await readsIn(20)).toBe(place.loopId ? 1 : 4);
+});
+
+test.each<[string, LoopsPlace | undefined]>([
+  ['in a chat', undefined],
+  ['at another loop', { loopId: '1' }],
+])('a loop that is due out of sight, %s, is read each minute', async (_, place) => {
+  api.readLoops.mockResolvedValue(loopsList([coming, due('3')]));
+  await arrive(place);
+  expect(await readsIn(59)).toBe(0);
+  expect(await readsIn(1)).toBe(1);
+});

@@ -91,6 +91,7 @@ const loop = {
   when: { kind: 'interval', minutes: 180 },
   model: 'haiku',
   monthLimitUsd: 5,
+  monthUsedUsd: 0.42,
   lastDay: '2027-01-31',
   version: 1,
   madeBesideOtherText: false,

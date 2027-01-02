@@ -39,8 +39,8 @@ export type LoopRow = {
   state: LoopState;
   pauseReason: 'owner' | 'failures' | 'other_text' | null;
   stateLine: string;
-  pausedLine: string | null; // under the state of a paused loop whose command waits
-  lastLine: string; // the last result, or that there is no run yet
+  pausedLine: string | null; // under the state of a paused loop whose run waits or goes on
+  lastLine: string | null; // the last result, or no run yet. Null while the first run is under way
   costLine: string;
   waitingRunId: string | null; // the run whose command waits
   runningRunId: string | null;
@@ -70,6 +70,7 @@ export type LoopWish = {
 /** What the page of one loop shows, and what its form begins with. */
 export type Loop = LoopRow &
   LoopWish & {
+    monthUsedUsd: number;
     version: number; // goes up with each edit
     madeBesideOtherText: boolean; // set beside text that is not the owner's, and not confirmed
     whenLine: string;

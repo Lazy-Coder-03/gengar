@@ -1,0 +1,141 @@
+/* The build of Map and List over the memories, here as links. */
+.page-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.page-views > a {
+  display: grid;
+  align-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-16);
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  color: var(--color-text-muted);
+  font: var(--font-body);
+  text-align: center;
+  text-decoration: none;
+  transition: background-color var(--motion-instant);
+}
+
+/* The word unseen and in the wider weight, so that the link keeps its width. */
+.page-views > a::after {
+  display: block;
+  height: 0;
+  overflow-y: hidden;
+  visibility: hidden;
+  font-weight: 500;
+  content: attr(data-word);
+}
+
+.page-views > a[aria-current="page"] {
+  border-color: var(--color-edge);
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .page-views > a:hover {
+    background: var(--color-selected);
+  }
+
+  .page-views > a[aria-current="page"]:hover {
+    background: var(--color-line);
+  }
+}
+
+.page-views > a:active {
+  background: var(--color-line);
+}
+
+/* Every edge is drawn there, and no fill. */
+@media (forced-colors: active) {
+  .page-views > a[aria-current="page"] {
+    border: 2px solid Highlight;
+  }
+}
+
+.page-views-new {
+  display: flex;
+  margin-left: auto;
+}
+
+/* From one view to the other the row stands still, and the part under it fades in. */
+.memories-page[data-is-switched="true"] {
+  animation: none;
+}
+
+.memories-page[data-is-switched="true"]
+  > .all-memories
+  > :not(.page-views-row, .all-memories-notice) {
+  animation: memories-page-fade var(--motion-transition);
+}
+
+/* The way to what was typed stays in sight, as wide as the column with its padding. Where the row
+   wraps the button does so alone: the whole row would take too much of a small screen. */
+.all-memories > .page-views-row[data-stays] {
+  display: contents;
+}
+
+.page-views-row[data-stays] > .page-views {
+  padding-block: var(--space-4);
+  margin-top: calc(-1 * var(--space-12));
+}
+
+.page-views-row[data-stays] > .page-views-new {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  justify-content: flex-end;
+  margin: 0 calc(-1 * var(--space-16)) var(--space-12);
+  padding: var(--space-4) var(--space-16);
+  background: var(--color-page);
+}
+
+/* Its two lines on a small screen with large text end where the rows do. */
+.page-views-row[data-stays] > .page-views-new > button {
+  text-align: right;
+}
+
+/* Under it. Where a notice stays in sight, the button has one line. */
+.all-memories > .page-views-row[data-stays] + .all-memories-notice {
+  top: calc(max(44px, 1.5rem) + 2 * var(--space-4));
+}
+
+/* A control that takes the focus is not hidden under it, also where the button has two lines. */
+.memories-page:has(.page-views-row[data-stays]) {
+  scroll-padding-top: calc(max(44px, 3rem) + 2 * var(--space-4));
+}
+
+.memories-page:has(.page-views-row[data-stays]):has(.all-memories-notice) {
+  scroll-padding-top: min(8rem + 3.5rem, 50dvh);
+}
+
+/* Wide enough for the views and the button on one line, in every font. */
+@container memories (min-width: 34rem) {
+  .all-memories > .page-views-row[data-stays] {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin-inline: calc(-1 * var(--space-16));
+    padding-inline: var(--space-16);
+    background: var(--color-page);
+  }
+
+  .page-views-row[data-stays] > .page-views {
+    padding-block: 0;
+    margin-top: 0;
+  }
+
+  .page-views-row[data-stays] > .page-views-new {
+    position: static;
+    margin: 0 0 0 auto;
+    padding: 0;
+    background: none;
+  }
+}

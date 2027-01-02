@@ -59,6 +59,7 @@ type AlwaysAllowRowInput = Pick<Command, 'canAlwaysAllow' | 'isAlwaysAllowed' | 
   // The decision about this command is on its way.
   isDecisionPending: boolean;
   blockedSentence: string | undefined;
+  isInRun?: boolean; // of a loop, whose card names no chat
 };
 
 /** What the row under Deny and Allow holds: a sentence, the offer of Always allow, or nothing. */
@@ -71,7 +72,7 @@ export function alwaysAllowRow(input: AlwaysAllowRowInput): {
     return { sentence: input.blockedSentence, isOffered: false };
   }
   if (!input.canAlwaysAllow) {
-    return { sentence: whyNotOffered(input.waitsBecause), isOffered: false };
+    return { sentence: whyNotOffered(input.waitsBecause, input.isInRun), isOffered: false };
   }
   if (input.isAlwaysAllowed) {
     return {
@@ -82,15 +83,15 @@ export function alwaysAllowRow(input: AlwaysAllowRowInput): {
   return { isOffered: true };
 }
 
-// Sudo and protected services can never be always allowed. With any other reason only the chat can be
-// what stands in the way, also when the command began to wait before the chat read code.
-function whyNotOffered(waitsBecause: string | null): string {
+// Sudo and protected services can never be always allowed. With any other reason only the chat or
+// the run can be what stands in the way, also when the command began to wait before code was read.
+function whyNotOffered(waitsBecause: string | null, isInRun = false): string {
   switch (waitsBecause) {
     case 'code_was_read':
     case 'delete':
     case 'send':
     case 'asked_by_agent':
-      return 'It cannot be always allowed in a chat that has read code.';
+      return `It cannot be always allowed in a ${isInRun ? 'run' : 'chat'} that has read code.`;
     default:
       return 'A command like this always asks.';
   }

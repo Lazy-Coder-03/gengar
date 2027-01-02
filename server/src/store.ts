@@ -146,7 +146,10 @@ export type Command = {
   decidedAt: Date | null;
 };
 
-/** A command text that runs without asking, in every chat that has read no code. */
+/**
+ * A command text that runs without asking, in every chat and every run of a loop that has read no
+ * code.
+ */
 export type AlwaysAllowedCommand = { id: string; command: string; createdAt: Date };
 
 /** A `Command` as the database gives it inside JSON. */

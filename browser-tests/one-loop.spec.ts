@@ -26,6 +26,7 @@ const waits = {
   when: { kind: 'times', timeOfDay: '09:00', repeat: 'week', weekDays: [1, 2, 3, 4, 5, 6, 7] },
   model: 'haiku',
   monthLimitUsd: 5,
+  monthUsedUsd: 0.42,
   lastDay: '2027-01-31',
   version: 1,
   madeBesideOtherText: false,

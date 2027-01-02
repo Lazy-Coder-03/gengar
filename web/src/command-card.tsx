@@ -162,6 +162,7 @@ export function CommandCard(props: CommandCardProps) {
     canAlwaysAllow: command.canAlwaysAllow,
     isAlwaysAllowed: command.isAlwaysAllowed,
     waitsBecause: command.waitsBecause,
+    isInRun,
   });
 
   function openStep() {

@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import { WHERE_ALWAYS_ALLOWED } from './always-allow-step.tsx';
 import { ignoreHeldEnter, LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
 import { CommandBox } from './command-box.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
@@ -195,7 +196,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
       <div className="always-allowed-commands-box">
         {((isLoading && !list.isKnownEmpty) || entries.length > 0) && (
           <p className="always-allowed-commands-introduction">
-            These run without asking, in every chat that has read no code.
+            These run without asking, {WHERE_ALWAYS_ALLOWED}.
           </p>
         )}
         {isLoading && <SkeletonRows />}
