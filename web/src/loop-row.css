@@ -1,0 +1,74 @@
+/* In the build of a row of the memories: it reaches outside the column, so that its words start where
+   the heading does. */
+.loop-row {
+  display: block;
+  min-height: 44px;
+  margin: 0 calc(-1 * var(--space-8));
+  padding: var(--space-12) var(--space-8);
+  border-radius: var(--radius-8);
+  color: var(--color-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--motion-instant);
+}
+
+/* Inside the row, clear of the line between two rows. */
+.loop-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.loop-row > span {
+  display: block;
+}
+
+.loop-row-state,
+.loop-row-paused,
+.loop-row-last,
+.loop-row-cost {
+  color: var(--color-text-muted);
+}
+
+.loop-row-last[data-unread] {
+  color: var(--color-text);
+}
+
+.loop-row > .loop-row-state[data-danger] {
+  display: flex;
+  gap: var(--space-8);
+  color: var(--color-danger);
+}
+
+.loop-row-state > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* The whole of both is on the page of the loop. */
+.loop-row-name > .memory-text,
+.loop-row-last > .memory-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .loop-row:hover {
+    background: var(--color-selected);
+  }
+}
+
+.loop-row:active {
+  background: var(--color-line);
+}
+
+/* Room for a notice that stays in sight, so that a row that takes the focus is not hidden under it,
+   as for the rows of the memories. */
+@container memories ((min-width: 18rem) and (min-height: 28rem)) or (
+  (min-width: 40rem) and (min-height: 19rem)
+) {
+  .all-memories-notice ~ .loop-list .loop-row {
+    scroll-margin-top: min(34cqh, 4.5rem + max(44px, 1.5rem) + var(--space-32) + var(--space-8));
+  }
+}

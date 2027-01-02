@@ -1,0 +1,360 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { StrictMode, useRef, useState } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { LoopsPlace } from './chat-address.ts';
+import { createLoopsApiFake, loop, loopRow, loopsList } from './loops-api-fake.ts';
+import { LoopsPage, type LoopsVisit } from './loops-page.tsx';
+import type { LoopRow } from './loops-types.ts';
+import { loginEnded, noConnection } from './memories-api-fake.ts';
+import { useLoops } from './use-loops.ts';
+
+let api: ReturnType<typeof createLoopsApiFake>;
+const say = vi.fn();
+const takeBack = vi.fn();
+const noteForm = vi.fn();
+const formStep = { add: vi.fn(), leave: vi.fn() };
+const onOpenLoop = vi.fn();
+const onOpenNewLoop = vi.fn();
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  api = createLoopsApiFake();
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});
+
+async function pass(milliseconds: number) {
+  await act(() => vi.advanceTimersByTimeAsync(milliseconds));
+}
+
+const place: LoopsPlace = {};
+
+function Harness({ isShown, hasLoginEnded }: { isShown: boolean; hasLoginEnded: boolean }) {
+  const loops = useLoops(api, place, () => {});
+  const visit = useRef<LoopsVisit>(undefined);
+  if (!isShown) return null;
+  return (
+    <LoopsPage
+      list={loops.list}
+      problem={loops.problem}
+      onRetry={loops.retry}
+      readAgain={loops.readAgain}
+      api={api}
+      creditUsd={100}
+      isReloading={false}
+      hasLoginEnded={hasLoginEnded}
+      visit={visit}
+      noteForm={noteForm}
+      formStep={formStep}
+      say={say}
+      takeBack={takeBack}
+      onLoginEnded={() => {}}
+      onOpenLoop={onOpenLoop}
+      onOpenNewLoop={onOpenNewLoop}
+    />
+  );
+}
+
+let setShown: (isShown: boolean) => void;
+
+function Page({ hasLoginEnded = false }) {
+  const [isShown, setIsShown] = useState(true);
+  setShown = setIsShown;
+  return <Harness isShown={isShown} hasLoginEnded={hasLoginEnded} />;
+}
+
+async function show(loops?: LoopRow[], hasLoginEnded = false) {
+  if (loops) api.readLoops.mockResolvedValue(loopsList(loops));
+  render(
+    <StrictMode>
+      <Page hasLoginEnded={hasLoginEnded} />
+    </StrictMode>,
+  );
+  await pass(400);
+}
+
+function region() {
+  return screen.getByRole('group', { name: 'Loops' });
+}
+
+function headings() {
+  return screen.queryAllByRole('heading', { level: 2 }).map((one) => one.textContent);
+}
+
+function button(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+async function press(name: string) {
+  fireEvent.click(button(name));
+  await pass(0);
+}
+
+async function fillAndStart(name: string) {
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
+  fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'Look at the disk.' } });
+  await pass(400);
+  await press('Start loop');
+}
+
+test('the parts in their order, each under its heading, and the limit at the foot', async () => {
+  await show([
+    loopRow('1', { part: 'for_you', name: 'One' }),
+    loopRow('2', { part: 'coming_up', name: 'Two' }),
+    loopRow('3', { part: 'paused', name: 'Three' }),
+    loopRow('4', { part: 'ended', name: 'Four' }),
+    loopRow('5', { part: 'deleted', name: 'Five' }),
+    loopRow('6', { part: 'coming_up', name: 'Six' }),
+  ]);
+  expect(headings()).toEqual([
+    'For you',
+    'Coming up',
+    'Paused',
+    'Ended',
+    'Deleted in the last 7 days',
+    'Limit for all loops',
+  ]);
+  const links = within(region()).getAllByRole('link');
+  expect(links.map((one) => one.getAttribute('href'))).toEqual(
+    ['1', '2', '6', '3', '4', '5'].map((id) => `/loops/${id}`),
+  );
+  expect(screen.getAllByRole('list')).toHaveLength(5);
+});
+
+test('Times are Kolkata time.', async () => {
+  await show([loopRow('1')]);
+  expect(screen.getByText('Times are Kolkata time.')).toBeDefined();
+});
+
+test('empty has its sentences and a quiet New loop, and no New loop over the list', async () => {
+  await show([]);
+  expect(screen.getByText('No loops yet.').className).toBe('all-memories-lead');
+  expect(
+    screen.getByText(
+      'A loop repeats a task by itself and tells you only when there is something to say.',
+    ),
+  ).toBeDefined();
+  expect(screen.getAllByRole('button', { name: 'New loop' })).toHaveLength(1);
+  expect(button('New loop').classList.contains('quiet-button')).toBe(true);
+  expect(headings()).toEqual(['Limit for all loops']);
+});
+
+test('the first read shows the row and no list, sentence or failure', async () => {
+  api.readLoops.mockReturnValue(new Promise(() => {}));
+  await show();
+  expect(button('New loop').classList.contains('quiet-button')).toBe(false);
+  expect(screen.queryByText('No loops yet.')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(headings()).toEqual([]);
+});
+
+test('a failed read says so over the kept list, and Try again reads again', async () => {
+  await show([loopRow('1', { name: 'One' })]);
+  api.readLoops.mockResolvedValue(noConnection);
+  await pass(60_000);
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toBe('The loops did not load.');
+  const link = screen.getByRole('link', { name: 'One' });
+  expect(alert.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  api.readLoops.mockResolvedValue(loopsList([loopRow('1', { name: 'Two' })]));
+  await press('Try again');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Two' })).toBeDefined();
+  // The button went with the notice.
+  expect(document.activeElement).toBe(region());
+});
+
+test('a login that ended is told over the list, with the way back in', async () => {
+  api.readLoops.mockResolvedValue(loginEnded);
+  await show();
+  expect(screen.getByRole('alert').textContent).toBe('Your login has ended.');
+  expect(button('Log in again')).toBeDefined();
+  expect(screen.queryByText('The loops did not load.')).toBeNull();
+});
+
+test('a login that ended elsewhere is told here as well', async () => {
+  await show([loopRow('1')], true);
+  expect(screen.getByRole('alert').textContent).toBe('Your login has ended.');
+  // The notice has room under it and stays in sight, as that of a failed read.
+  expect(screen.getByRole('alert').closest('.all-memories-notice')).not.toBeNull();
+});
+
+test('a form counts once as open and once as closed, also when the page goes with it', async () => {
+  await show([]);
+  await press('New loop');
+  await pass(400);
+  await press('Cancel');
+  expect(noteForm.mock.calls).toEqual([[true], [false]]);
+  noteForm.mockClear();
+  await pass(400);
+  await press('New loop');
+  act(() => setShown(false));
+  expect(noteForm.mock.calls).toEqual([[true], [false]]);
+});
+
+test('New loop opens the form in the place of the list, and notes it', async () => {
+  await show([loopRow('1', { name: 'One' })]);
+  await press('New loop');
+  expect(screen.getByRole('form', { name: 'New loop' })).toBeDefined();
+  expect(screen.queryByRole('link', { name: 'One' })).toBeNull();
+  expect(noteForm).toHaveBeenLastCalledWith(true);
+  expect(formStep.add).toHaveBeenCalledOnce();
+});
+
+test('Cancel brings the list back, with the focus on New loop', async () => {
+  await show([loopRow('1')]);
+  await press('New loop');
+  await pass(400);
+  await press('Cancel');
+  expect(screen.queryByRole('form')).toBeNull();
+  expect(document.activeElement).toBe(button('New loop'));
+  expect(noteForm).toHaveBeenLastCalledWith(false);
+  expect(formStep.leave).toHaveBeenCalledOnce();
+});
+
+test('the Back of the browser closes the form', async () => {
+  await show([]);
+  await press('New loop');
+  await act(async () => formStep.add.mock.calls[0]?.[0]());
+  expect(screen.queryByRole('form')).toBeNull();
+  expect(document.activeElement).toBe(button('New loop'));
+});
+
+test('Start loop says that it started, and opens the page of the new loop', async () => {
+  await show([]);
+  api.createLoop.mockResolvedValue({ ok: true, value: loop('9', { name: 'Disk' }) });
+  await press('New loop');
+  await fillAndStart('Disk');
+  expect(say).toHaveBeenCalledWith('Loop started: Disk');
+  expect(onOpenNewLoop).toHaveBeenCalledExactlyOnceWith('9');
+  expect(formStep.leave).not.toHaveBeenCalled();
+});
+
+test('a loop made after Back closed the form is told and read, and opens nothing', async () => {
+  await show([]);
+  let answer: (value: unknown) => void = () => {};
+  api.createLoop.mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+  await press('New loop');
+  await fillAndStart('Disk');
+  await act(async () => formStep.add.mock.calls[0]?.[0]());
+  api.readLoops.mockResolvedValue(loopsList([loopRow('9', { name: 'Disk' })]));
+  await act(async () => answer({ ok: true, value: loop('9', { name: 'Disk' }) }));
+  expect(say).toHaveBeenCalledWith('Loop started: Disk');
+  expect(onOpenNewLoop).not.toHaveBeenCalled();
+  expect(screen.getByRole('link', { name: 'Disk' })).toBeDefined();
+});
+
+test.each([
+  [
+    'a refusal',
+    { ok: false, failure: { kind: 'refused', status: 400, sentence: 'No.', body: {} } },
+  ],
+  ['no answer', noConnection],
+])('%s after Back closed the form is told over the list', async (kind, failed) => {
+  await show([]);
+  let answer: (value: unknown) => void = () => {};
+  api.createLoop.mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+  await press('New loop');
+  await fillAndStart('Disk');
+  await act(async () => formStep.add.mock.calls[0]?.[0]());
+  api.readLoops.mockClear();
+  await act(async () => answer(failed));
+  // A press without an answer can have been saved, so the list is read anew.
+  expect(api.readLoops).toHaveBeenCalledTimes(kind === 'no answer' ? 1 : 0);
+  expect(screen.getByRole('alert').textContent).toBe(
+    kind === 'a refusal'
+      ? 'Not saved. Press New loop to try again.'
+      : 'Whether it was saved is not known. Check the list.',
+  );
+  await pass(400);
+  await press('New loop');
+  await act(async () => formStep.add.mock.calls[1]?.[0]());
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test.each([
+  ['a saved loop', { ok: true, value: loop('9') }],
+  ['no answer', noConnection],
+])('%s after the page was left reads the list, and tells nothing', async (_, answered) => {
+  await show([]);
+  let answer: (value: unknown) => void = () => {};
+  api.createLoop.mockReturnValue(new Promise((resolve) => (answer = resolve)) as never);
+  await press('New loop');
+  await fillAndStart('Disk');
+  act(() => setShown(false));
+  say.mockClear();
+  api.readLoops.mockClear();
+  await act(async () => answer(answered));
+  expect(say).not.toHaveBeenCalled();
+  expect(onOpenNewLoop).not.toHaveBeenCalled();
+  expect(api.readLoops).toHaveBeenCalledOnce();
+});
+
+test('a press on a row notes the place and opens the loop', async () => {
+  await show([loopRow('1', { name: 'One' })]);
+  fireEvent.click(screen.getByRole('link', { name: 'One' }));
+  expect(onOpenLoop).toHaveBeenCalledExactlyOnceWith('1');
+});
+
+test('back from a loop the row has the focus and the page stands where it stood', async () => {
+  await show([loopRow('1', { name: 'One' }), loopRow('2', { name: 'Two' })]);
+  region().scrollTop = 30;
+  fireEvent.click(screen.getByRole('link', { name: 'Two' }));
+  act(() => setShown(false));
+  act(() => setShown(true));
+  expect(region().scrollTop).toBe(30);
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Two' }));
+});
+
+test.each([
+  ['goes to another part', 'paused', 'Two'],
+  ['goes', undefined, 'Three'],
+] as const)('a focused row that %s leaves the focus in the list', async (_, part, focused) => {
+  const rows = [
+    loopRow('1', { name: 'One' }),
+    loopRow('2', { name: 'Two' }),
+    loopRow('3', { name: 'Three' }),
+  ];
+  await show(rows);
+  act(() => screen.getByRole('link', { name: 'Two' }).focus());
+  const next = part ? [rows[0], loopRow('2', { name: 'Two', part }), rows[2]] : [rows[0], rows[2]];
+  api.readLoops.mockResolvedValue(loopsList(next as LoopRow[]));
+  await pass(60_000);
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: focused }));
+});
+
+test('a press on what has just moved does nothing', async () => {
+  await show([]);
+  Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: function top(this: HTMLElement) {
+      const all = [...document.querySelectorAll('a, button')];
+      return { top: all.indexOf(this) * 10 } as DOMRect;
+    },
+  });
+  try {
+    api.readLoops.mockResolvedValue(loopsList([loopRow('1'), loopRow('2')]));
+    await pass(60_000);
+    await press('Change');
+    expect(screen.queryByRole('form')).toBeNull();
+    await pass(400);
+    await press('Change');
+    expect(screen.getByRole('form', { name: 'Limit for all loops' })).toBeDefined();
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
+  }
+});

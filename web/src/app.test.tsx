@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
 import { loopStep, madeAnswer } from './loop-line-test-answers.ts';
-import { createLoopsApiFake, loop, run, runRow } from './loops-api-fake.ts';
+import { createLoopsApiFake, loop, loopRow, loopsList, run, runRow } from './loops-api-fake.ts';
 import {
   chatMeeting,
   createMeetingApiFake,
@@ -13194,6 +13194,131 @@ describe('the notice of reminders that reached no device', () => {
     // A second tap on Undo.
     await press(noticeButton('Show reminders'));
     expect(document.location.pathname).toBe('/chats/1');
+  });
+});
+
+describe('the loops', () => {
+  function region() {
+    return screen.getByRole('group', { name: 'Loops' });
+  }
+
+  function button(name: string) {
+    return within(region()).getByRole('button', { name });
+  }
+
+  beforeEach(() => {
+    loopsApi.readLoops.mockResolvedValue(loopsList([loopRow('3', { name: 'Disk' })]));
+  });
+
+  test('their address shows them in the place of the chat, under the bar of reminders', async () => {
+    await openPage('/loops');
+    expect(title()).toBe('Reminders and loops');
+    expect(document.title).toBe('Loops – Gengar');
+    expect(document.activeElement).toBe(region());
+    expect(screen.getByRole('link', { name: 'Skip to the loops' })).toBeDefined();
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Messages' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
+    expect(within(region()).getByRole('link', { name: 'Disk' })).toBeDefined();
+  });
+
+  test('a row opens its loop, and Back returns to the row', async () => {
+    loopsApi.readLoop.mockResolvedValue(ok(loop('3', { name: 'Disk' })));
+    await openPage('/loops');
+    await press(within(region()).getByRole('link', { name: 'Disk' }));
+    expect(document.location.pathname).toBe('/loops/3');
+    history.back();
+    await waitFor(() => expect(document.location.pathname).toBe('/loops'));
+    await wait(50);
+    expect(document.activeElement).toBe(within(region()).getByRole('link', { name: 'Disk' }));
+  });
+
+  test('a saved new loop opens its page, and Back leads to the list', async () => {
+    loopsApi.createLoop.mockResolvedValue(ok(loop('9', { name: 'Heap' })));
+    loopsApi.readLoop.mockResolvedValue(ok(loop('9', { name: 'Heap' })));
+    await openPage('/loops');
+    await waitForButton();
+    await press(button('New loop'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Heap' } });
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'Look.' } });
+    await waitForButton();
+    await press(screen.getByRole('button', { name: 'Start loop' }));
+    expect(document.location.pathname).toBe('/loops/9');
+    expect(statusLine()).toBe('Loop started: Heap');
+    history.back();
+    await waitFor(() => expect(document.location.pathname).toBe('/loops'));
+    await wait(50);
+    expect(screen.queryByRole('form')).toBeNull();
+  });
+
+  /** Opens the form of a new loop, fills it and presses Start loop. */
+  async function startLoop(name: string) {
+    await waitForButton();
+    await press(button('New loop'));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'Look.' } });
+    await waitForButton();
+    await press(screen.getByRole('button', { name: 'Start loop' }));
+  }
+
+  test('a loop saved after the page was left stands in the list that is opened again', async () => {
+    let answer: (value: Answer<ReturnType<typeof loop>>) => void = () => {};
+    loopsApi.createLoop.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await openPage('/loops');
+    await startLoop('Heap');
+    await goTo('/chats/1');
+    await goTo('/loops');
+    const rows = [loopRow('3', { name: 'Disk' }), loopRow('9', { name: 'Heap' })];
+    loopsApi.readLoops.mockResolvedValue(loopsList(rows));
+    await act(async () => answer(ok(loop('9', { name: 'Heap' }))));
+    expect(within(region()).getByRole('link', { name: 'Heap' })).toBeDefined();
+    expect(statusLine()).toBe('');
+  });
+
+  test('back from a new loop leads to no row of a loop opened before', async () => {
+    loopsApi.readLoop.mockResolvedValue(ok(loop('3', { name: 'Disk' })));
+    loopsApi.createLoop.mockResolvedValue(ok(loop('9', { name: 'Heap' })));
+    await openPage('/loops');
+    await press(within(region()).getByRole('link', { name: 'Disk' }));
+    history.back();
+    await waitFor(() => expect(document.location.pathname).toBe('/loops'));
+    await wait(50);
+    await startLoop('Heap');
+    history.back();
+    await waitFor(() => expect(document.location.pathname).toBe('/loops'));
+    await wait(50);
+    expect(document.activeElement).toBe(region());
+  });
+
+  test('after the form is left over an ended login no typed text is warned of', async () => {
+    await openPage('/loops');
+    await waitForButton();
+    await press(button('New loop'));
+    loopsApi.readLoops.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    await waitForButton();
+    await press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(within(region()).getByRole('alert').textContent).toBe('Your login has ended.');
+  });
+
+  test('a login that ends with one of two forms left loads nothing anew', async () => {
+    await openPage('/loops');
+    await waitForButton();
+    await press(button('Change'));
+    const dollars = screen.getByLabelText<HTMLInputElement>('Dollars a month for all loops');
+    fireEvent.change(dollars, { target: { value: '12' } });
+    await press(button('New loop'));
+    await waitForButton();
+    await press(screen.getByRole('button', { name: 'Cancel' }));
+    loopsApi.readLoops.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    expect(reload).not.toHaveBeenCalled();
+    expect(dollars.value).toBe('12');
+
+    await waitForButton();
+    await press(button('Cancel'));
+    await lookAtPage();
+    expect(reload).toHaveBeenCalledOnce();
   });
 });
 
